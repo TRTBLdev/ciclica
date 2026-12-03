@@ -35,6 +35,7 @@ interface Props {
   initialData?: AppTask;
   defaultType?: TaskType;
   defaultText?: string;
+  autoFocusName?: boolean;
   config: Config | null;
   allTasks: AppTask[];
   onSave: (data: Partial<AppTask>) => void;
@@ -56,7 +57,7 @@ export function getAppearanceValidationError(
   return '';
 }
 
-export default function UniversalItemForm({ initialData, defaultType = 'Tarea', defaultText = '', config, allTasks, onSave, onCancel, onEditProject }: Props) {
+export default function UniversalItemForm({ initialData, defaultType = 'Tarea', defaultText = '', autoFocusName = true, config, allTasks, onSave, onCancel, onEditProject }: Props) {
   const [text, setText] = useState(initialData?.text || defaultText);
   const [type, setType] = useState<TaskType>(initialData?.type || defaultType);
   const [priority, setPriority] = useState(initialData?.priority || 'Baja');
@@ -231,7 +232,7 @@ export default function UniversalItemForm({ initialData, defaultType = 'Tarea', 
       }}
     >
       <input 
-        autoFocus
+        autoFocus={autoFocusName}
         type="text" 
         placeholder="Nombre del elemento..."
         className="h-11 w-full border-0 border-b-2 border-border-line bg-transparent px-0 text-base text-text-main outline-none transition-colors placeholder:text-text-dim/60 focus:border-text-main"

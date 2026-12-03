@@ -11,6 +11,53 @@ import { AppTask, Config, HistoryRecord } from '../types';
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 
+function mountOmnibar(props: Partial<React.ComponentProps<typeof Omnibar>>) {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => {
+    root!.render(
+      <Omnibar
+        activeTimer={null}
+        tasks={[]}
+        history={[]}
+        config={null}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onStop={vi.fn()}
+        onDiscard={vi.fn()}
+        onStartTimer={vi.fn()}
+        onToggleTask={vi.fn()}
+        onUpdateStartTime={vi.fn()}
+        onAddTask={vi.fn()}
+        onUpdateTask={vi.fn()}
+        onDeleteTask={vi.fn()}
+        {...props}
+      />,
+    );
+  });
+  return host;
+}
+
+function getSearchInput(container: HTMLElement) {
+  return container.querySelector<HTMLInputElement>('input[placeholder="Buscar ítem o escribir para crear..."]')!;
+}
+
+function typeSearch(container: HTMLElement, text: string) {
+  const input = getSearchInput(container);
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+function openCreateForm(container: HTMLElement) {
+  act(() => container.querySelector<HTMLButtonElement>('button[title="Crear nueva tarea"]')!.click());
+  return container.querySelector('form')!;
+}
+
 afterEach(() => {
   if (root) {
     act(() => {
@@ -22,6 +69,7 @@ afterEach(() => {
     host.remove();
     host = null;
   }
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
 
@@ -107,46 +155,10 @@ describe('Omnibar createTask scroll, sticky footer, and Esc regression', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
     };
 
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
-
-    act(() => {
-      root!.render(
-        <Omnibar
-          activeTimer={null}
-          tasks={[]}
-          history={[]}
-          config={config}
-          onPause={vi.fn()}
-          onResume={vi.fn()}
-          onStop={vi.fn()}
-          onDiscard={vi.fn()}
-          onStartTimer={vi.fn()}
-          onToggleTask={vi.fn()}
-          onUpdateStartTime={vi.fn()}
-          onAddTask={vi.fn()}
-          onUpdateTask={vi.fn()}
-          onDeleteTask={vi.fn()}
-        />,
-      );
-    });
-
-    const searchInput = host.querySelector('input[placeholder="Buscar ítem o escribir para crear..."]') as HTMLInputElement;
-    expect(searchInput).toBeTruthy();
-
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(searchInput, 'Comprar maceta');
-      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    const createBtn = host.querySelector('button[title="Crear nueva tarea"]') as HTMLButtonElement;
-    expect(createBtn).toBeTruthy();
-
-    act(() => {
-      createBtn.click();
-    });
+    const host = mountOmnibar({ config });
+    typeSearch(host, 'Comprar maceta');
+    const form = openCreateForm(host);
+    expect(document.activeElement).toBe(form.querySelector('input'));
 
     const scrollContainer = host.querySelector('.min-h-0.overflow-y-auto') as HTMLElement | null;
     expect(scrollContainer).toBeTruthy();
@@ -182,5 +194,81 @@ describe('Omnibar createTask scroll, sticky footer, and Esc regression', () => {
     const restoredSearch = host.querySelector('input[placeholder="Buscar ítem o escribir para crear..."]') as HTMLInputElement;
     expect(restoredSearch).toBeTruthy();
     expect(restoredSearch.value).toBe('Comprar maceta');
+  });
+});
+
+describe('Omnibar createTask móvil', () => {
+  it('ajusta el panel al viewport visual y limpia las suscripciones al cancelar', () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', 800);
+    const removeViewportListener = vi.spyOn(viewport, 'removeEventListener');
+    const removeWindowListener = vi.spyOn(window, 'removeEventListener');
+
+    try {
+      const host = mountOmnibar({ isMobilePanel: true });
+      const panel = host.firstElementChild as HTMLElement;
+      typeSearch(host, 'Comprar maceta');
+      openCreateForm(host);
+      expect(panel.style.bottom).toBe('50px');
+      expect(panel.style.maxHeight).toBe('680px');
+
+      viewport.height = 400;
+      viewport.dispatchEvent(new Event('resize'));
+      expect(panel.style.bottom).toBe('400px');
+      expect(panel.style.maxHeight).toBe('340px');
+
+      viewport.offsetTop = 70;
+      viewport.dispatchEvent(new Event('scroll'));
+      expect(panel.style.bottom).toBe('330px');
+      expect(panel.style.maxHeight).toBe('340px');
+
+      Object.assign(viewport, { height: 800, offsetTop: 0 });
+      viewport.dispatchEvent(new Event('resize'));
+      expect(panel.style.bottom).toBe('50px');
+      expect(panel.style.maxHeight).toBe('680px');
+
+      act(() => host.querySelector<HTMLButtonElement>('form footer button[type="button"]')!.click());
+      expect(getSearchInput(host).value).toBe('Comprar maceta');
+      expect(panel.style.bottom).toBe('');
+      expect(panel.style.maxHeight).toBe('');
+      expect(removeViewportListener).toHaveBeenCalledWith('resize', expect.any(Function));
+      expect(removeViewportListener).toHaveBeenCalledWith('scroll', expect.any(Function));
+      expect(removeWindowListener).toHaveBeenCalledWith('resize', expect.any(Function));
+    } finally {
+      removeViewportListener.mockRestore();
+      removeWindowListener.mockRestore();
+    }
+  });
+
+  it('comparte el área de scroll con el temporizador y guarda una vez al pulsar Guardar', () => {
+    vi.stubGlobal('visualViewport', undefined);
+    const onAddTask = vi.fn();
+    const startTime = '2026-01-01T00:00:00.000Z';
+    const host = mountOmnibar({
+      isMobilePanel: true,
+      tasks: [{ id: 'tracked', userId: 'local_user', type: 'Tarea', text: 'Tarea en curso', createdAt: startTime }],
+      activeTimer: { taskId: 'tracked', elapsedSeconds: 60, isRunning: false, startTime },
+      onAddTask,
+    });
+    typeSearch(host, '  Comprar maceta  ');
+    const form = openCreateForm(host);
+    const name = form.querySelector<HTMLInputElement>('input[placeholder="Nombre del elemento..."]')!;
+    expect(name.value).toBe('Comprar maceta');
+    expect(document.activeElement).not.toBe(name);
+    const scrollRegion = form.closest('.overflow-y-auto');
+    expect(scrollRegion?.querySelector('[title="Descartar tiempo"]')).toBeTruthy();
+
+    act(() => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(onAddTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Comprar maceta', type: 'Tarea' }));
+    expect(getSearchInput(host).value).toBe('');
+  });
+
+  it('conserva la creación rápida con Enter en el buscador', () => {
+    const onAddTask = vi.fn();
+    const host = mountOmnibar({ isMobilePanel: true, onAddTask });
+    const input = typeSearch(host, 'Comprar maceta');
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(onAddTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Comprar maceta', type: 'Tarea', duracion: 0.5 }));
   });
 });

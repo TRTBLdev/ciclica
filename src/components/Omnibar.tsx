@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Play, Pause, Save, CheckCircle2, Circle, X, ChevronDown, Plus, Edit2, Search, ArrowLeft, Trash2, MoreVertical, Zap, Clock } from 'lucide-react';
 import { Reorder } from 'motion/react';
 import { AppTask, ChecklistItem, Config, HistoryRecord, TaskType } from '../types';
@@ -39,6 +39,7 @@ interface OmnibarProps {
   onToggleMinimize?: () => void;
   onNavigate?: (view: string, taskId?: string) => void;
   onOpenCapture?: () => void;
+  isMobilePanel?: boolean;
 }
 
 type OmnibarMode = 'search' | 'editTime' | 'editTask' | 'createTask';
@@ -79,10 +80,42 @@ export default function Omnibar({
   isMinimized = false,
   onToggleMinimize,
   onNavigate,
-  onOpenCapture
+  onOpenCapture,
+  isMobilePanel = false
 }: OmnibarProps) {
   const [ticker, setTicker] = useState(0);
   const [mode, setMode] = useState<OmnibarMode>('search');
+  const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const isMobileCreate = isMobilePanel && mode === 'createTask';
+
+  useLayoutEffect(() => {
+    const panel = mobilePanelRef.current;
+    const viewport = window.visualViewport;
+    if (!isMobileCreate || !panel || !viewport) return;
+
+    const updatePanelBounds = () => {
+      const layoutHeight = document.documentElement.clientHeight || window.innerHeight;
+      const visibleBottom = viewport.offsetTop + viewport.height;
+      // The bottom tabs and the obscured part of the layout viewport can overlap.
+      const bottom = Math.max(50, layoutHeight - visibleBottom);
+      const spaceAboveBottom = layoutHeight - bottom - viewport.offsetTop;
+      const maxHeight = Math.max(0, Math.min(viewport.height * 0.85, spaceAboveBottom));
+      panel.style.bottom = `${bottom}px`;
+      panel.style.maxHeight = `${maxHeight}px`;
+    };
+
+    updatePanelBounds();
+    viewport.addEventListener('resize', updatePanelBounds);
+    viewport.addEventListener('scroll', updatePanelBounds);
+    window.addEventListener('resize', updatePanelBounds);
+    return () => {
+      viewport.removeEventListener('resize', updatePanelBounds);
+      viewport.removeEventListener('scroll', updatePanelBounds);
+      window.removeEventListener('resize', updatePanelBounds);
+      panel.style.removeProperty('bottom');
+      panel.style.removeProperty('max-height');
+    };
+  }, [isMobileCreate]);
   
   // Search state
   const [search, setSearch] = useState('');
@@ -641,8 +674,13 @@ export default function Omnibar({
     );
   }
 
-  return (
-    <div className="w-full h-full bg-base p-6 md:p-8 flex flex-col overflow-hidden relative">
+  const content = (
+    <div className={cn(
+      "w-full bg-base flex flex-col relative",
+      isMobileCreate
+        ? "min-h-0 max-h-[inherit] overflow-y-auto overscroll-y-contain px-6 py-3"
+        : "h-full overflow-hidden p-6 md:p-8",
+    )}>
 
       {activeTimerUI}
 
@@ -990,7 +1028,10 @@ export default function Omnibar({
       )}
 
       {mode === 'createTask' && (
-        <div className="flex flex-col animate-in fade-in flex-1 min-h-0 overflow-y-auto pr-2 mb-2 mt-2">
+        <div className={cn(
+          "flex flex-col animate-in fade-in pr-2 mb-2 mt-2",
+          isMobileCreate ? "shrink-0" : "flex-1 min-h-0 overflow-y-auto",
+        )}>
           <div className="flex items-center justify-between mb-2 shrink-0">
              <h3 className="text-[11px] uppercase tracking-widest text-text-dim font-mono">Crear Ítem</h3>
              <button onClick={() => setMode('search')} className="p-1.5 hover:bg-base-dim/40 rounded-lg transition-colors cursor-pointer bg-transparent border border-border-line/50 outline-none text-text-dim hover:text-text-main flex items-center gap-2">
@@ -1001,6 +1042,7 @@ export default function Omnibar({
           
           <UniversalItemForm
             defaultText={search.trim()}
+            autoFocusName={!isMobileCreate}
             config={config}
             allTasks={tasks}
             onSave={(newTaskData) => {
@@ -1020,6 +1062,20 @@ export default function Omnibar({
         </div>
       )}
 
+    </div>
+  );
+
+  if (!isMobilePanel) return content;
+
+  return (
+    <div
+      ref={mobilePanelRef}
+      className={cn(
+        "sm:hidden fixed bottom-[50px] left-0 right-0 max-h-[85vh] bg-base shadow-[0_-10px_40px_rgba(0,0,0,0.1)] z-50 overflow-hidden animate-in slide-in-from-bottom duration-300",
+        isMobileCreate && "flex flex-col supports-[height:100dvh]:max-h-[min(85dvh,calc(100dvh_-_50px))]",
+      )}
+    >
+      {content}
     </div>
   );
 }

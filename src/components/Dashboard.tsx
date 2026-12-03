@@ -642,27 +642,26 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               </div>
 
               {/* Mobile Panel (Bottom Sheet) */}
-              <div className="sm:hidden fixed bottom-[50px] left-0 right-0 max-h-[85vh] bg-base shadow-[0_-10px_40px_rgba(0,0,0,0.1)] z-50 overflow-hidden flex-col animate-in slide-in-from-bottom duration-300">
-                <Omnibar
-                  activeTimer={activeTimer}
-                  tasks={tasks}
-                  history={history}
-                  config={config}
-                  onPause={handlePauseTimer}
-                  onResume={handleResumeTimer}
-                  onStop={handleStopTimer}
-                  onDiscard={handleDiscardTimer}
-                  onStartTimer={handleStartTimer}
-                  onToggleTask={handleToggleTask}
-                  onUpdateStartTime={handleUpdateTimerStartTime}
-                  onAddTask={addTask}
-                  onUpdateTask={handleUpdateTask}
-                  onDeleteTask={deleteTask}
-                  onPauseTask={handlePauseTask}
-                  onResumeTask={handleResumeTask}
-                  onNavigate={handleNavigate}
-                />
-              </div>
+              <Omnibar
+                isMobilePanel
+                activeTimer={activeTimer}
+                tasks={tasks}
+                history={history}
+                config={config}
+                onPause={handlePauseTimer}
+                onResume={handleResumeTimer}
+                onStop={handleStopTimer}
+                onDiscard={handleDiscardTimer}
+                onStartTimer={handleStartTimer}
+                onToggleTask={handleToggleTask}
+                onUpdateStartTime={handleUpdateTimerStartTime}
+                onAddTask={addTask}
+                onUpdateTask={handleUpdateTask}
+                onDeleteTask={deleteTask}
+                onPauseTask={handlePauseTask}
+                onResumeTask={handleResumeTask}
+                onNavigate={handleNavigate}
+              />
 
               {/* Backdrop */}
               <div className="fixed inset-0 bg-black/5 z-40 backdrop-blur-[1px]" onClick={() => setShowOmnibar(false)} />
