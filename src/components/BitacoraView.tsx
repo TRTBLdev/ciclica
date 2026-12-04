@@ -19,6 +19,14 @@ const parseLocalDate = (dateStr: string) => {
 };
 
 interface Props {
+  careHistoryTarget?: string;
+  clearCareHistoryTarget?: () => void;
+  onCareDetail?: (id: string) => void;
+  careBlocks?: import('../types').CareBlock[];
+  onChooseCare?: (id?: string) => void;
+  careHistoryForm?: React.ReactNode;
+  careIntentionForm?: React.ReactNode;
+  careReservations?: React.ReactNode;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -42,7 +50,7 @@ interface Props {
   onNavigate?: (view: string, taskId?: string) => void;
 }
 
-export default function BitacoraView({
+export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget, onCareDetail, careBlocks, onChooseCare, careReservations, careHistoryForm, careIntentionForm,
   config,
   tasks,
   history,
@@ -387,7 +395,10 @@ export default function BitacoraView({
 
         {activeTab === 'agenda' && (
           <div className="animate-in fade-in duration-200 w-full">
+            {careReservations}
             <AgendaView
+              careBlocks={careBlocks}
+              onChooseCare={onChooseCare}
               config={config}
               tasks={tasks}
               history={history}
@@ -405,6 +416,7 @@ export default function BitacoraView({
 
         {activeTab === 'intenciones' && (
           <div className="animate-in fade-in duration-200 px-4 sm:px-6 lg:px-8 py-6 w-full text-left">
+            {careIntentionForm}
             <IntencionesPanelView
               config={config}
               tasks={tasks}
@@ -439,7 +451,11 @@ export default function BitacoraView({
 
         {activeTab === 'historial' && (
           <section className="animate-in fade-in duration-200 w-full">
+            {careHistoryForm}
+            {careHistoryTarget && <button className="mx-4 text-sm text-primary underline" onClick={clearCareHistoryTarget}>Quitar filtro de ficha</button>}
             <CompletadasView
+              onCareDetail={onCareDetail}
+              careHistoryTarget={careHistoryTarget}
               config={config}
               tasks={tasks}
               history={history}

@@ -68,7 +68,12 @@ import {
   buildRoutineDurationSummaryIndex,
 } from '../domain/habitDuration';
 
+import { CareBlockList } from './CareBlockEditor';
+import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
+
 interface Props {
+  careBlocks?: import('../types').CareBlock[];
+  onChooseCare?: (id?: string) => void;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -124,7 +129,7 @@ const MOMENT_BORDER_CLASSES: Record<string, string> = {
   cyan: 'border-l-cyan-500/70',
 };
 
-export default function HoyView({
+export default function HoyView({ careBlocks = [], onChooseCare,
   config,
   tasks,
   history,
@@ -315,7 +320,7 @@ export default function HoyView({
       fixedHoursToday += energy.support;
       growthHoursToday += energy.investment;
     } else {
-      growthHoursToday += duration;
+      if (h.careContext) fixedHoursToday += duration; else growthHoursToday += duration;
     }
   });
   const totalSoporteReal = fixedHoursToday;
@@ -441,6 +446,14 @@ export default function HoyView({
 
   // Group into Momentos + Cuando pueda
   const moments = getMomentsForDate(config?.separators, currentDay);
+  const todayCareBlocks = blocksOnDate(careBlocks, currentDay);
+  const momentOfBlock = (block: import('../types').CareBlock) => {
+    const placement = resolveCareBlock(block, config?.separators, currentDay);
+    if (placement.momentId || !placement.time) return placement.momentId;
+    return resolveTaskMomentId({ hora: placement.time } as AppTask, moments);
+  };
+  const blocksForMoment = (momentId?: string) => todayCareBlocks.filter(block => momentOfBlock(block) === momentId);
+  const showCareBlocks = (momentId?: string) => onChooseCare && <CareBlockList blocks={blocksForMoment(momentId)} config={config} date={currentDay} onChoose={onChooseCare} />;
   const momentBuckets = new Map<string, {
     moment: ResolvedMoment;
     dueItems: ClassifiedTodayEntry[];
@@ -475,7 +488,7 @@ export default function HoyView({
   });
 
   const visibleMomentGroups = Array.from(momentBuckets.values())
-    .filter(group => group.dueItems.length > 0 || group.optionalItems.length > 0 || group.doneItems.length > 0)
+    .filter(group => group.dueItems.length > 0 || group.optionalItems.length > 0 || group.doneItems.length > 0 || blocksForMoment(group.moment.id).length > 0)
     .map(group => ({
       ...group,
       dueItems: sortMomentEntries(group.dueItems),
@@ -940,6 +953,7 @@ export default function HoyView({
                             </ul>
                           )}
 
+                          {showCareBlocks(moment.id)}
                           {optionalItems.length > 0 && (
                             <ul className="m-0 list-none space-y-2 p-0">
                               {optionalItems.map(entry => (
@@ -1025,7 +1039,8 @@ export default function HoyView({
 
             {showCuandoPueda && (
               <div className="animate-in duration-200 fade-in flex flex-col gap-2">
-                {sortedCuandoPuedaDue.length === 0 && sortedCuandoPuedaOptional.length === 0 && cuandoPuedaDone.length === 0 ? (
+                {showCareBlocks()}
+                {sortedCuandoPuedaDue.length === 0 && sortedCuandoPuedaOptional.length === 0 && cuandoPuedaDone.length === 0 && !blocksForMoment().length ? (
                   <p className="text-xs text-[#a2b29f] text-left pl-2">Sin elementos flexibles.</p>
                 ) : (
                   <>

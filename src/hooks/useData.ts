@@ -1,6 +1,9 @@
+import { closeCareRecord, emptyInventory, readInventory } from '../domain/care';
+import { mergeInventory, validateInventory } from '../data/careInventory';
+import type { CareInventory } from '../types';
 import { useState, useEffect } from 'react';
 import { createDefaultConfig, createDemoTasks } from '../data/defaults';
-import { getDataKeys, getLocal, setLocal } from '../data/storage';
+import { getDataKeys, getLocal, setLocal, recoverLocalWrite, writeLocalBatch } from '../data/storage';
 import { AppTask, Config, HistoryRecord, Intention, ProgressSnapshot } from '../types';
 import { migrateDatabase } from '../data/migration';
 import { attachHistoryContext, preserveHistoryBeforeTaskDeletion } from '../domain/historyContext';
@@ -23,6 +26,7 @@ import { duplicateTaskTree } from '../domain/taskDuplication';
 import { isTaskEffectivelyPaused, pauseTaskRecord, resumeTaskRecord, wasTaskPausedAtPeriodEnd } from '../domain/pause';
 
 export function useData(userId: string) {
+  const [inventory, setInventory] = useState(emptyInventory);
   const [config, setConfig] = useState<Config | null>(null);
   const [tasks, setTasks] = useState<AppTask[]>([]);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
@@ -44,6 +48,8 @@ export function useData(userId: string) {
     // --- LOCAL-FIRST OFFLINE MODE ---
     const keys = getDataKeys(effectiveUserId);
     let rawTasks = getLocal<any[]>(keys.tasks, []);
+    recoverLocalWrite(effectiveUserId);
+    setInventory(getLocal(keys.inventory, emptyInventory()));
     const rawConfig = getLocal<any>(keys.config, null);
     const rawHistory = getLocal<any[]>(keys.history, []);
     const rawProgressSnapshots = getLocal<ProgressSnapshot[]>(keys.progressSnapshots, []);
@@ -225,12 +231,53 @@ export function useData(userId: string) {
     }
   }, [calendarDay, loading, snapshotRollDay, tasks, history, progressSnapshots, effectiveUserId]);
 
-  const updateConfig = async (updates: Partial<Config>) => {
-    setConfig(prev => {
-      const next = prev ? { ...prev, ...updates, updatedAt: new Date().toISOString() } as Config : null;
-      if (next) setLocal(getDataKeys(effectiveUserId).config, next);
-      return next;
+  const updateConfig = async (updates: Partial<Config>, rename?: { from: string; to: string }) => {
+    if (!config) return;
+    const updatedAt = new Date().toISOString();
+    const next = { ...config, ...updates, updatedAt };
+    if (!updates.areas) {
+      setLocal(getDataKeys(effectiveUserId).config, next);
+      setConfig(next);
+      return;
+    }
+    const removed = Object.keys(config.areas).filter(area => !Object.hasOwn(updates.areas!, area));
+    if (rename && (Object.hasOwn(config.areas, rename.to) || !Object.hasOwn(next.areas, rename.to))) {
+      throw new Error('Ya existe un Área con ese nombre.');
+    }
+    if (removed.some(area => area !== rename?.from && [...inventory.spaces, ...inventory.assets].some(item => item.category === area))) {
+      throw new Error('Mueve las fichas de Espacios y Activos antes de eliminar el Área.');
+    }
+    if (!rename) {
+      setLocal(getDataKeys(effectiveUserId).config, next);
+      setConfig(next);
+      return;
+    }
+
+    const recategorize = <T extends { category?: string }>(item: T): T =>
+      item.category === rename.from ? { ...item, category: rename.to } : item;
+    const nextInventory = validateInventory({
+      ...inventory, spaces: inventory.spaces.map(recategorize),
+      assets: inventory.assets.map(recategorize), cares: inventory.cares.map(recategorize),
     });
+    const nextTasks = tasks.map(recategorize);
+    const nextHistory = history.map(record => ({
+      ...record,
+      careContext: record.careContext && recategorize(record.careContext),
+      linkedTarget: record.linkedTarget && recategorize(record.linkedTarget),
+    }));
+    const nextIntentions = intentions.map(intention => ({
+      ...intention, items: intention.items.map(item => item.areaName === rename.from ? { ...item, areaName: rename.to } : item),
+    }));
+    const keys = getDataKeys(effectiveUserId);
+    writeLocalBatch(effectiveUserId, {
+      [keys.config]: next, [keys.inventory]: nextInventory, [keys.tasks]: nextTasks,
+      [keys.history]: nextHistory, [keys.intentions]: nextIntentions,
+    });
+    setConfig(next);
+    setInventory(nextInventory);
+    setTasks(nextTasks);
+    setHistory(nextHistory);
+    setIntentions(nextIntentions);
   };
 
   const addTask = async (taskData: Omit<AppTask, 'id'>) => {
@@ -308,6 +355,34 @@ export function useData(userId: string) {
     });
   };
 
+  const attachLinkedTarget = (record: HistoryRecord): HistoryRecord => {
+    if (!record.isCompletion || record.linkedTarget) return record;
+    const task = tasks.find(item => item.id === record.taskId && item.type === 'Tarea');
+    const asset = inventory.assets.find(item => item.id === task?.linkedAssetId);
+    const space = inventory.spaces.find(item => item.id === (asset?.spaceId ?? task?.linkedSpaceId));
+    const place = asset ?? space;
+    if (!place || !task) return record;
+    const spaceIds = new Set<string>();
+    let parent = space;
+    while (parent && !spaceIds.has(parent.id)) {
+      spaceIds.add(parent.id);
+      parent = inventory.spaces.find(item => item.id === parent?.parentSpaceId);
+    }
+    return {
+      ...record, taskSnapshotText: record.taskSnapshotText ?? task.text,
+      linkedTarget: { category: place.category, label: place.name, assetId: asset?.id, spaceIds: [...spaceIds] },
+    };
+  };
+
+  const completeCare = (record: Omit<HistoryRecord, 'id'>) => {
+    const next = closeCareRecord(inventory, { ...record, id: crypto.randomUUID(), userId: effectiveUserId });
+    const nextHistory = [...history, next.record];
+    const keys = getDataKeys(effectiveUserId);
+    writeLocalBatch(effectiveUserId, { [keys.inventory]: next.inventory, [keys.history]: nextHistory });
+    setInventory(next.inventory);
+    setHistory(nextHistory);
+  };
+
   const addHistory = async (recordData: Omit<HistoryRecord, 'id'>) => {
     const newId = `hist_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const newRec = attachHistoryContext(
@@ -315,7 +390,7 @@ export function useData(userId: string) {
       tasks,
     );
     setHistory(prev => {
-      const next = [...prev, newRec];
+      const next = [...prev, attachLinkedTarget(newRec)];
       setLocal(getDataKeys(effectiveUserId).history, next);
       return next;
     });
@@ -328,7 +403,7 @@ export function useData(userId: string) {
       userId: effectiveUserId
     } as HistoryRecord, tasks));
     setHistory(prev => {
-      const next = [...prev, ...newRecs];
+      const next = [...prev, ...newRecs.map(attachLinkedTarget)];
       setLocal(getDataKeys(effectiveUserId).history, next);
       return next;
     });
@@ -421,103 +496,56 @@ export function useData(userId: string) {
     }
   };
 
-  const importLocalData = (importedTasks: AppTask[], importedHistory: HistoryRecord[], importedConfig: Config, importedIntentions?: Intention[], importedSnapshots?: ProgressSnapshot[]) => {
-    const keys = getDataKeys(effectiveUserId);
-    const contextualizedHistory = importedHistory.map(record => attachHistoryContext(record, importedTasks));
-    setTasks(importedTasks);
-    setHistory(contextualizedHistory);
-    setConfig(importedConfig);
-    if (importedIntentions) setIntentions(importedIntentions);
-    if (importedSnapshots) setProgressSnapshots(importedSnapshots);
-
-    setLocal(keys.tasks, importedTasks);
-    setLocal(keys.history, contextualizedHistory);
-    setLocal(keys.config, importedConfig);
-    if (importedIntentions) setLocal(keys.intentions, importedIntentions);
-    if (importedSnapshots) setLocal(keys.progressSnapshots, importedSnapshots);
+  const updateInventory = (next: CareInventory) => {
+    localStorage.setItem(getDataKeys(effectiveUserId).inventory, JSON.stringify(validateInventory(next)));
+    setInventory(next);
   };
 
-  const mergeLocalData = (importedTasks: AppTask[], importedHistory: HistoryRecord[], importedConfig: Partial<Config> | null, importedIntentions?: Intention[], importedSnapshots?: ProgressSnapshot[]) => {
+  const importLocalData = (importedTasks: AppTask[], importedHistory: HistoryRecord[], importedConfig: Config, importedIntentions?: Intention[], importedSnapshots?: ProgressSnapshot[], importedInventory?: Record<string, unknown>) => {
     const keys = getDataKeys(effectiveUserId);
+    const nextInventory = validateInventory(readInventory(importedInventory ?? {}));
+    const nextHistory = importedHistory.map(record => attachHistoryContext(record, importedTasks));
+    const nextIntentions = importedIntentions ?? [];
+    const nextSnapshots = importedSnapshots ?? [];
+    writeLocalBatch(effectiveUserId, {
+      [keys.inventory]: nextInventory, [keys.tasks]: importedTasks, [keys.history]: nextHistory,
+      [keys.config]: importedConfig, [keys.intentions]: nextIntentions, [keys.progressSnapshots]: nextSnapshots,
+    });
+    setInventory(nextInventory);
+    setTasks(importedTasks);
+    setHistory(nextHistory);
+    setConfig(importedConfig);
+    setIntentions(nextIntentions);
+    setProgressSnapshots(nextSnapshots);
+  };
 
-    if (importedTasks && importedTasks.length > 0) {
-      setTasks(prev => {
-        const next = [...prev];
-        importedTasks.forEach(impTask => {
-          const idx = next.findIndex(t => t.id === impTask.id);
-          if (idx !== -1) {
-            next[idx] = { ...next[idx], ...impTask, updatedAt: new Date().toISOString() };
-          } else {
-            next.push(impTask);
-          }
-        });
-        setLocal(keys.tasks, next);
-        return next;
-      });
+  const mergeLocalData = (importedTasks: AppTask[], importedHistory: HistoryRecord[], importedConfig: Partial<Config> | null, importedIntentions?: Intention[], importedSnapshots?: ProgressSnapshot[], importedInventory?: Record<string, unknown>) => {
+    const keys = getDataKeys(effectiveUserId);
+    function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+      const entries = new Map(current.map(item => [item.id, item]));
+      incoming.forEach(item => entries.set(item.id, { ...entries.get(item.id), ...item }));
+      return [...entries.values()];
     }
-
-    if (importedHistory && importedHistory.length > 0) {
-      setHistory(prev => {
-        const next = [...prev];
-        const contextTasks = [...tasks];
-        importedTasks.forEach(importedTask => {
-          const index = contextTasks.findIndex(task => task.id === importedTask.id);
-          if (index >= 0) contextTasks[index] = importedTask;
-          else contextTasks.push(importedTask);
-        });
-        importedHistory.map(record => attachHistoryContext(record, contextTasks)).forEach(impHist => {
-          const idx = next.findIndex(h => h.id === impHist.id);
-          if (idx !== -1) {
-            next[idx] = { ...next[idx], ...impHist, updatedAt: new Date().toISOString() };
-          } else {
-            next.push(impHist);
-          }
-        });
-        setLocal(keys.history, next);
-        return next;
-      });
-    }
-
-    if (importedConfig) {
-      setConfig(prev => {
-        if (!prev) return prev;
-        const next = { ...prev };
-        if (importedConfig.cycleConfig) {
-          next.cycleConfig = { ...next.cycleConfig, ...importedConfig.cycleConfig };
-        }
-        if (importedConfig.areas) {
-          next.areas = { ...next.areas, ...importedConfig.areas };
-        }
-        setLocal(keys.config, next);
-        return next;
-      });
-    }
-
-    if (importedIntentions && importedIntentions.length > 0) {
-      setIntentions(prev => {
-        const next = [...prev];
-        importedIntentions.forEach(impIntention => {
-          const idx = next.findIndex(i => i.id === impIntention.id);
-          if (idx !== -1) {
-            next[idx] = { ...next[idx], ...impIntention, updatedAt: new Date().toISOString() };
-          } else {
-            next.push(impIntention);
-          }
-        });
-        setLocal(keys.intentions, next);
-        return next;
-      });
-    }
-
-    if (importedSnapshots && importedSnapshots.length > 0) {
-      setProgressSnapshots(prev => {
-        const byId = new Map(prev.map(snapshot => [snapshot.id, snapshot]));
-        importedSnapshots.forEach(snapshot => byId.set(snapshot.id, snapshot));
-        const next = Array.from(byId.values());
-        setLocal(keys.progressSnapshots, next);
-        return next;
-      });
-    }
+    const nextInventory = validateInventory(mergeInventory(inventory, importedInventory ?? {}));
+    const nextTasks = mergeById(tasks, importedTasks);
+    const nextHistory = mergeById(history, importedHistory.map(record => attachHistoryContext(record, nextTasks)));
+    const nextIntentions = mergeById(intentions, importedIntentions ?? []);
+    const nextSnapshots = mergeById(progressSnapshots, importedSnapshots ?? []);
+    const nextConfig = config && importedConfig ? {
+      ...config,
+      areas: { ...config.areas, ...importedConfig.areas },
+      cycleConfig: { ...config.cycleConfig, ...importedConfig.cycleConfig },
+    } : config;
+    writeLocalBatch(effectiveUserId, {
+      [keys.inventory]: nextInventory, [keys.tasks]: nextTasks, [keys.history]: nextHistory,
+      [keys.config]: nextConfig, [keys.intentions]: nextIntentions, [keys.progressSnapshots]: nextSnapshots,
+    });
+    setInventory(nextInventory);
+    setTasks(nextTasks);
+    setHistory(nextHistory);
+    setConfig(nextConfig);
+    setIntentions(nextIntentions);
+    setProgressSnapshots(nextSnapshots);
   };
 
   const clearPartialData = (type: 'ciclos' | 'habitos' | 'tareas' | 'intenciones') => {
@@ -574,7 +602,8 @@ export function useData(userId: string) {
       setConfig(prev => {
         if (!prev) return prev;
         const next = { ...prev };
-        next.areas = {}; // Reset areas
+        const usedAreas = new Set([...inventory.spaces, ...inventory.assets].map(item => item.category));
+        next.areas = Object.fromEntries(Object.entries(prev.areas).filter(([area]) => usedAreas.has(area)));
         setLocal(keys.config, next);
         return next;
       });
@@ -623,5 +652,5 @@ export function useData(userId: string) {
     });
   };
 
-  return { config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention };
+  return { inventory, updateInventory, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention };
 }

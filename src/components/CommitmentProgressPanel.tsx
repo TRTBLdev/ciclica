@@ -20,6 +20,7 @@ interface Props {
 }
 
 function typeLabel(type: CommitmentPeriodSummary['targetType']): string {
+  if (type === 'executions') return 'Ejecuciones';
   if (type === 'hours') return 'Horas';
   if (type === 'consistency') return 'Constancia';
   if (type === 'counter') return 'Contador';

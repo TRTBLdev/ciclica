@@ -132,7 +132,7 @@ export function buildDedicationAreaWheel(
 
     const duration = record.duration || 0;
     totalHours += duration;
-    const area = resolveTaskArea(record.taskId, tasks);
+    const area = record.careContext?.category ?? resolveTaskArea(record.taskId, tasks);
     if (!areaHours.has(area || '')) {
       unassignedHours += duration;
       unassignedCount += 1;

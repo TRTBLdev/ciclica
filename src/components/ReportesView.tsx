@@ -159,7 +159,7 @@ export default function ReportesView({ config, tasks, history, intentions = [] }
     return filteredHistoryByDate.filter(h => {
       const task = tasks.find(t => t.id === h.taskId);
       const project = task ? getProjectForTask(task.id, tasks) : null;
-      return (project || task)?.category === areaFilter;
+      return (h.careContext?.category ?? (project || task)?.category) === areaFilter;
     });
   }, [filteredHistoryByDate, tasks, areaFilter]);
 
@@ -283,7 +283,7 @@ export default function ReportesView({ config, tasks, history, intentions = [] }
         const taskId = originalTask ? originalTask.id : h.taskId;
         const text = originalTask ? originalTask.text : (h.taskSnapshotText || '(Elemento Eliminado)');
         const type = originalTask ? originalTask.type : 'Tarea';
-        const area = originalTask ? (originalTask.category || 'Sin Área') : 'Sin Área';
+        const area = h.careContext?.category ?? originalTask?.category ?? 'Sin Área';
 
         if (!standaloneNodes[taskId]) {
           standaloneNodes[taskId] = {
@@ -397,7 +397,7 @@ export default function ReportesView({ config, tasks, history, intentions = [] }
         fixedHours += energy.support;
         growthHours += energy.investment;
       } else {
-        growthHours += duration;
+        if (h.careContext) fixedHours += duration; else growthHours += duration;
       }
 
       const projectTask = originalTask ? getProjectForTask(originalTask.id, tasks) : null;
@@ -419,8 +419,9 @@ export default function ReportesView({ config, tasks, history, intentions = [] }
           typeHours[effectiveType] += duration;
         }
       } else {
-        areaHours['Sin Área'] = (areaHours['Sin Área'] || 0) + duration;
-        areaCounts['Sin Área'] = (areaCounts['Sin Área'] || 0) + 1;
+        const area = h.careContext?.category || 'Sin Área';
+        areaHours[area] = (areaHours[area] || 0) + duration;
+        areaCounts[area] = (areaCounts[area] || 0) + 1;
         const fallbackName = h.taskSnapshotText || '(Elemento Eliminado)';
         taskCounts[fallbackName] = (taskCounts[fallbackName] || 0) + 1;
       }

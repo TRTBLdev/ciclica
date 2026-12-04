@@ -1,7 +1,7 @@
 import { AppTask, HistoryRecord } from '../types';
 
 export type HistoryPeriod = 'todas' | 'hoy' | 'semana' | '7dias' | 'mes' | '30dias' | 'ciclo';
-export type HistorySection = 'simple' | 'recurring' | 'pulses';
+export type HistorySection = 'simple' | 'recurring' | 'pulses' | 'cares';
 export type HistorySearchScope =
   | { kind: 'item'; id: string }
   | { kind: 'context'; id: string; taskIds?: ReadonlySet<string> };
@@ -19,6 +19,7 @@ export const DEFAULT_HISTORY_PERIOD: HistoryPeriod = '7dias';
 export const HISTORY_PAGE_SIZE = 25;
 
 export interface HistoryGroups {
+  cares: HistoryRecord[];
   simple: HistoryRecord[];
   recurring: HistoryRecord[];
   pulses: HistoryRecord[];
@@ -201,10 +202,11 @@ export function groupHistoryRecords(
   records: HistoryRecord[],
   taskById: Map<string, AppTask>,
 ): HistoryGroups {
-  const groups: HistoryGroups = { simple: [], recurring: [], pulses: [] };
+  const groups: HistoryGroups = { simple: [], recurring: [], pulses: [], cares: [] };
   const taskDayKeys = new Set(records.map(record => `${record.taskId}|${getHistoryDayKey(record.date)}`));
 
   for (const record of records) {
+    if (record.careContext) { groups.cares.push(record); continue; }
     const task = taskById.get(record.taskId);
 
     if (!task) {

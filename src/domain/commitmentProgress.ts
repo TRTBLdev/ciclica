@@ -1,3 +1,4 @@
+import { calculateItemProgress, summarizeIntentionProgress } from './intentionProgress';
 import { AppTask, HistoryRecord, Intention, IntentionItem, ProgressSnapshot } from '../types';
 import { formatDateOnly, parseDateOnly } from './recurrenceProgress';
 import { getHistoryDateKey, getProjectTaskIds } from './workTracking';
@@ -283,6 +284,20 @@ function buildSummary(
   mode: 'day' | 'week',
   refDate: string = formatDateOnly(new Date()),
 ): CommitmentPeriodSummary | null {
+  if (context.item.careTarget) {
+    const from = start > context.intention.periodStart ? start : context.intention.periodStart;
+    const to = end < context.intention.periodEnd ? end : context.intention.periodEnd;
+    const total = calculateItemProgress(context.item, tasks, history, from, to);
+    const summary = summarizeIntentionProgress(total);
+    const completed = total.completion?.current ?? total.counter?.current ?? 0;
+    return {
+      ...context, id: context.item.id, period: mode, title: context.item.careTarget.label,
+      targetType: context.item.targetType, actions: [], actualHours: total.hours?.current ?? 0,
+      plannedHours: 0, completedActions: completed, plannedOccurrences: 0, completedOccurrences: completed,
+      counterDelta: total.counter?.current ?? 0, percent: summary.percent, displayValue: summary.value,
+      tone: summary.percent >= 100 ? 'success' : summary.percent > 0 ? 'in-progress' : 'neutral',
+    };
+  }
   const actions = actionsForCommitment(context, tasks, history, snapshots, start, end, mode);
   const counterDelta = context.item.targetType === 'counter'
     ? getCounterDelta(context.item, start, end)

@@ -18,7 +18,7 @@ interface Props {
   history?: HistoryRecord[];
   progressSnapshots: ProgressSnapshot[];
   intentions?: Intention[];
-  onUpdateConfig: (c: Partial<Config>) => void;
+  onUpdateConfig: (c: Partial<Config>, rename?: { from: string; to: string }) => void | Promise<void>;
   onToggleTask: (task: AppTask) => void;
   onDeleteTask: (id: string) => void;
   onDuplicateTask?: (id: string) => void;
@@ -39,8 +39,8 @@ export default function AreasView({ config, tasks, history, progressSnapshots, i
     }
   }, [focusTaskId, config]);
 
-  const handleUpdateAreas = (newAreas: Record<string, string | AreaConfig>) => {
-    onUpdateConfig({ areas: newAreas });
+  const handleUpdateAreas = (newAreas: Record<string, string | AreaConfig>, rename?: { from: string; to: string }) => {
+    return onUpdateConfig({ areas: newAreas }, rename);
   };
 
   if (selectedArea && areas[selectedArea]) {
@@ -354,7 +354,7 @@ function AreaDetail({
   intentions?: Intention[],
   areas: Record<string, string | AreaConfig>, 
   onBack: () => void, 
-  onUpdateAreas: (a: Record<string, string | AreaConfig>) => void,
+  onUpdateAreas: (a: Record<string, string | AreaConfig>, rename?: { from: string; to: string }) => void | Promise<void>,
   onToggleTask: (task: AppTask) => void,
   onDeleteTask: (id: string) => void,
   onDuplicateTask?: (id: string) => void,
@@ -573,34 +573,26 @@ function AreaDetail({
     setEditNewCat('');
   };
 
-  const handleSaveConfig = () => {
+  const [areaError, setAreaError] = useState('');
+  const handleSaveConfig = async () => {
     const cleanName = editName.trim().toUpperCase();
     if (!cleanName) return;
-
     const newAreas = { ...areas };
-    if (cleanName !== areaName) {
-      // Renamed!
-      delete newAreas[areaName];
-      newAreas[cleanName] = { color: editColor, categories: editCats };
-      
-      // Cascade renamed area key to all related tasks and projects!
-      tasks.forEach(t => {
-        if (t.category === areaName) {
-          onUpdateTask(t.id, { category: cleanName });
-        }
-      });
-    } else {
-      newAreas[areaName] = { color: editColor, categories: editCats };
+    const rename = cleanName === areaName ? undefined : { from: areaName, to: cleanName };
+    if (rename) delete newAreas[areaName];
+    newAreas[cleanName] = { color: editColor, categories: editCats };
+    try {
+      await onUpdateAreas(newAreas, rename);
+      setIsEditing(false);
+      onBack();
+    } catch (error) {
+      setAreaError(error instanceof Error ? error.message : 'No se pudo guardar el Área.');
     }
-
-    onUpdateAreas(newAreas);
-    setIsEditing(false);
-    onBack(); // Return to areas list
   };
 
   return (
     <div className="animate-in fade-in flex flex-col h-full bg-base">
-      {/* Header Statement */}
+      {areaError && <p role='alert' className='p-4 text-primary'>{areaError}</p>}
       <div className="p-6 md:p-10 relative flex flex-col justify-between">
          <div className="absolute bottom-0 left-6 right-6 h-[1px] bg-[var(--color-border-line)]" />
          <div className="w-full flex justify-between items-start mb-6 font-mono text-xs uppercase tracking-wider font-bold">
@@ -613,9 +605,16 @@ function AreaDetail({
              <button onClick={() => setIsEditing(!isEditing)} className="text-accent hover:text-text-main transition-colors cursor-pointer">
                Configurar
              </button>
-             <button onClick={() => {
+             <button onClick={async () => {
                 if(confirm(`¿Estás segura de eliminar el área ${areaName}?`)) {
-                  const newAreas = { ...areas }; delete newAreas[areaName]; onUpdateAreas(newAreas); onBack();
+                  const newAreas = { ...areas };
+                  delete newAreas[areaName];
+                  try {
+                    await onUpdateAreas(newAreas);
+                    onBack();
+                  } catch (error) {
+                    setAreaError(error instanceof Error ? error.message : 'No se pudo eliminar el Área.');
+                  }
                 }
              }} className="text-red-500/80 hover:text-red-500 transition-colors cursor-pointer">
                Eliminar

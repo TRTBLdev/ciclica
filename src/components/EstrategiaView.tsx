@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Shapes, Layers, Repeat, PauseCircle } from 'lucide-react';
 import { Config, AppTask, HistoryRecord, Intention, ProgressSnapshot } from '../types';
 import { cn } from '../lib/utils';
+import EspaciosView from './EspaciosView';
 import AreasView from './AreasView';
 import ProyectosView from './ProyectosView';
 import RutinasView from './RutinasView';
@@ -9,12 +10,13 @@ import PausedView from './PausedView';
 import { isTaskEffectivelyPaused } from '../domain/pause';
 
 interface Props {
+  espacios?: React.ComponentProps<typeof EspaciosView>;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
   progressSnapshots: ProgressSnapshot[];
   intentions: Intention[];
-  onUpdateConfig: (c: Partial<Config>) => void;
+  onUpdateConfig: (c: Partial<Config>, rename?: { from: string; to: string }) => void | Promise<void>;
   onToggleTask: (task: AppTask, overrideDuration?: number, overrideStartTime?: string, overrideEndTime?: string) => void;
   onDeleteTask: (id: string) => void;
   onDuplicateTask?: (id: string) => void;
@@ -25,7 +27,7 @@ interface Props {
   activeTimer: any;
   onStartTimer: (taskId: string) => void;
   focusTaskId: string | null;
-  requestedTab?: 'areas' | 'proyectos' | 'rutinas' | 'pausados';
+  requestedTab?: 'areas' | 'proyectos' | 'rutinas' | 'pausados' | 'espacios';
   onNavigate: (view: any, taskId?: string) => void;
 }
 
@@ -47,9 +49,10 @@ export default function EstrategiaView({
   onStartTimer,
   focusTaskId,
   requestedTab,
+  espacios,
   onNavigate,
 }: Props) {
-  const [activeTab, setActiveTab] = useState<'areas' | 'proyectos' | 'rutinas' | 'pausados'>(requestedTab || 'areas');
+  const [activeTab, setActiveTab] = useState<'areas' | 'proyectos' | 'rutinas' | 'pausados' | 'espacios'>(requestedTab || 'areas');
 
   useEffect(() => {
     if (requestedTab && !focusTaskId) {
@@ -103,6 +106,7 @@ export default function EstrategiaView({
             { id: 'areas', label: 'Áreas', icon: <Shapes className="w-3.5 h-3.5 silhouette-icon text-text-main" /> },
             { id: 'proyectos', label: 'Proyectos', icon: <Layers className="w-3.5 h-3.5 silhouette-icon text-text-main" /> },
             { id: 'rutinas', label: 'Rutinas', icon: <Repeat className="w-3.5 h-3.5 silhouette-icon text-text-main" /> },
+            { id: 'espacios', label: 'Espacios y Activos', icon: <Shapes className='w-3.5 h-3.5' /> },
             { id: 'pausados', label: 'En pausa', icon: <PauseCircle className="w-3.5 h-3.5 silhouette-icon text-text-main" /> }
           ].map(t => {
             const isActive = activeTab === t.id;
@@ -127,6 +131,7 @@ export default function EstrategiaView({
 
       {/* Render Active Sub-View */}
       <div className="flex-1 w-full">
+        {activeTab === 'espacios' && espacios && <EspaciosView {...espacios} />}
         {activeTab === 'areas' && (
           <div className="animate-in fade-in duration-200">
             <AreasView

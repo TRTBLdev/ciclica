@@ -1,3 +1,4 @@
+import TrackerIcon from './ui/TrackerIcon';
 import React, { useState } from 'react';
 import { AppTask, Config, HistoryRecord, TaskType, ChecklistItem, ProgressSnapshot } from '../types';
 import { CheckSquare, Square, RotateCw, X, Lock, Edit2, Save, ChevronDown, ChevronUp, Plus, Repeat, CheckCircle2, ArrowUpFromLine, Folder, Play, ArrowUpRight, Search, ChevronRight, ArrowUp, ArrowDown, Layers, Target, Zap } from 'lucide-react';
@@ -1167,12 +1168,7 @@ export default function TaskItem({
                       className="p-1 hover:bg-base-dim/40 rounded-full transition-all cursor-pointer bg-transparent border-0 outline-none flex items-center justify-center"
                       title="Iniciar tracker ⏱️"
                     >
-                      <svg className="w-3.5 h-3.5 text-[#b45f06] hover:text-[#5d5d5d] transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M9 2h6" />
-                        <path d="M12 2v3" />
-                        <circle cx="12" cy="14" r="8" />
-                        <polygon points="11 11, 11 17, 15 14" fill="currentColor" />
-                      </svg>
+                      <TrackerIcon className="w-3.5 h-3.5 text-[#b45f06] hover:text-[#5d5d5d] transition-colors" />
                     </button>
                   )
                 )}

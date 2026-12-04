@@ -1220,7 +1220,7 @@ export default function IntencionesPanelView({
                             {items.map(item => {
                               const prog = calculateCommitmentProgress(item, q.start, q.end);
                               const taskObj = tasks.find(t => t.id === (item.taskId || item.projectId));
-                              const title = item.counterName || taskObj?.text || item.areaName || 'Compromiso';
+                              const title = item.careTarget?.label || item.counterName || taskObj?.text || item.areaName || 'Compromiso';
 
                               let icon = <Repeat className="w-3.5 h-3.5 text-text-main/70" />;
                               if (item.targetType === 'hours') {

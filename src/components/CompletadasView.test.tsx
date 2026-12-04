@@ -58,12 +58,12 @@ describe('completed history view', () => {
     expect(markup).not.toContain('Sesión antigua');
   });
 
-  it('uses the expanded desktop canvas and three columns only at the wide breakpoint', () => {
+  it('uses a four-section grid at the widest breakpoint', () => {
     const source = readFileSync(new URL('./CompletadasView.tsx', import.meta.url), 'utf8');
     const bitacoraSource = readFileSync(new URL('./BitacoraView.tsx', import.meta.url), 'utf8');
 
     expect(source).toContain('max-w-[1600px]');
-    expect(source).toContain('grid-cols-1 xl:grid-cols-3');
+    expect(source).toContain('grid-cols-1 xl:grid-cols-2 2xl:grid-cols-4');
     expect(source).not.toContain('grid-cols-1 lg:grid-cols-3 gap-8');
     expect(bitacoraSource).not.toContain('>Completadas</h2>');
   });

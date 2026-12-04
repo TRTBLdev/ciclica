@@ -60,6 +60,8 @@ const getNextPlannedDate = (plannedDateStr: string | undefined, freq: number, un
 };
 
 interface Props {
+  careHistoryTarget?: string;
+  onCareDetail?: (id: string) => void;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -73,12 +75,14 @@ interface Props {
 }
 
 const getInitialVisibleCounts = (): Record<HistorySection, number> => ({
+  cares: 10,
   simple: HISTORY_PAGE_SIZE,
   recurring: HISTORY_PAGE_SIZE,
   pulses: HISTORY_PAGE_SIZE,
 });
 
 export default function CompletadasView({
+  careHistoryTarget, onCareDetail,
   config,
   tasks,
   history,
@@ -183,8 +187,11 @@ export default function CompletadasView({
   ]);
 
   const historyGroups = useMemo(
-    () => groupHistoryRecords(filteredHistory, taskById),
-    [filteredHistory, taskById],
+    () => groupHistoryRecords(careHistoryTarget ? filteredHistory.filter(record => {
+      const place = record.careContext ?? record.linkedTarget;
+      return place?.assetId === careHistoryTarget || place?.spaceIds.includes(careHistoryTarget);
+    }) : filteredHistory, taskById),
+    [filteredHistory, taskById, careHistoryTarget],
   );
 
   const historyIndexes = useMemo(() => {
@@ -382,11 +389,12 @@ export default function CompletadasView({
     return (
       <div className="flex flex-col text-left">
         {visibleList.map(h => {
+          const carePlace = h.careContext?.assetId ?? h.careContext?.spaceIds[0];
           const task = taskById.get(h.taskId);
           const isEditing = editingId === h.id;
           const isExpanded = expandedIdSet.has(h.id);
 
-          const displayCategory = task?.category || '';
+          const displayCategory = h.careContext?.category || task?.category || '';
           const areaConfig = config?.areas?.[displayCategory];
           const color = typeof areaConfig === 'string' ? areaConfig : (areaConfig?.color || 'slate');
 
@@ -504,7 +512,8 @@ export default function CompletadasView({
                     <div className="flex-1 flex flex-col gap-2 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-text-main text-sm truncate max-w-[14rem] sm:max-w-[20rem]">
-                          {task?.text || (h.taskSnapshotText ? <span className="italic text-text-dim/80">{h.taskSnapshotText} <span className="text-[9px]">(Eliminado)</span></span> : <span className="italic text-text-dim/50">(Eliminado) {h.taskId.substring(0, 6)}</span>)}
+                          {h.careContext ? (h.taskSnapshotText || "Cuidado") : task?.text || (h.taskSnapshotText ? <span className="italic text-text-dim/80">{h.taskSnapshotText} <span className="text-[9px]">(Eliminado)</span></span> : <span className="italic text-text-dim/50">(Eliminado) {h.taskId.substring(0, 6)}</span>)}
+                          {h.careContext && <span className='block text-xs text-text-dim'>{h.careContext.label} · {h.isCompletion ? 'Ejecución completada' : 'Sesión guardada'}{h.isCompletion && h.completionPercent !== undefined && ' · ' + h.completionPercent + '% de pasos'}{carePlace && onCareDetail && <button className='ml-2 text-primary underline' onClick={event => { event.stopPropagation(); onCareDetail(carePlace); }}>Ver ficha</button>}</span>}
                         </span>
                         {task?.type && (
                           <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-border-line/40 text-text-dim bg-transparent">
@@ -1134,7 +1143,11 @@ export default function CompletadasView({
         )}
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-3 gap-8 xl:gap-10">
+      <section className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-4 gap-8 xl:gap-10">
+        <section className="flex min-w-0 flex-col gap-4">
+          <h3 className="border-b border-border-line/40 pb-3 text-xs font-mono font-bold uppercase tracking-widest text-primary">Cuidados · {historyGroups.cares.length}</h3>
+          {renderHistoryList(historyGroups.cares, 'Sin cuidados registrados en este período.', false, 'cares')}
+        </section>
 
         {/* SIMPLE ITEMS (TASKS/EVENTS) */}
         <section className="flex flex-col gap-4 h-fit bg-transparent min-w-0">
@@ -1151,6 +1164,7 @@ export default function CompletadasView({
             </h3>
             {showSimple ? <ChevronUp className="w-3.5 h-3.5 text-text-dim group-hover:text-text-main" /> : <ChevronDown className="w-3.5 h-3.5 text-text-dim group-hover:text-text-main" />}
           </button>
+
           {showSimple && renderHistoryList(historyGroups.simple, "Sin sesiones de tareas o proyectos.", false, 'simple')}
         </section>
 

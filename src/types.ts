@@ -72,6 +72,8 @@ export interface PauseInterval {
 }
 
 export interface AppTask {
+  linkedSpaceId?: string;
+  linkedAssetId?: string;
   id: string; // Document ID
   userId: string;
   text: string;
@@ -143,6 +145,8 @@ export interface HistoryContextSnapshot {
 }
 
 export interface HistoryRecord {
+  careContext?: PlaceSnapshot;
+  linkedTarget?: PlaceSnapshot;
   id: string;
   userId: string;
   taskId: string;
@@ -195,7 +199,8 @@ export type IntentionScale = 'phase' | 'cycle' | 'quarter' | 'year';
 
 export interface IntentionItem {
   id: string;                    // 'ii_{timestamp}_{random7}'
-  targetType: 'hours' | 'consistency' | 'completion' | 'counter';
+  targetType: 'hours' | 'consistency' | 'completion' | 'counter' | 'executions';
+  careTarget?: CareTarget;
   // Vinculación (4 niveles, en cascada):
   areaName?: string;             // Nivel 1: área completa (ej. 'BODY')
   subCategory?: string;          // Nivel 2: subcategoría (ej. 'EJERCICIO') — requiere areaName
@@ -247,3 +252,79 @@ export interface Intention {
   createdAt: string;             // ISO DateTime
   updatedAt?: string;            // ISO DateTime
 }
+export interface PlaceSnapshot {
+  category: string;
+  spaceIds: string[];
+  assetId?: string;
+  label: string;
+}
+
+export interface PlaceLog {
+  id: string;
+  date: string;
+  text: string;
+  type: 'mantenimiento' | 'incidencia' | 'observacion' | 'tarea_completada';
+  sourceHistoryId?: string;
+}
+
+interface PlaceEntity {
+  id: string;
+  userId: string;
+  category: string;
+  createdAt: string;
+  updatedAt?: string;
+  notes?: string;
+}
+
+export interface Space extends PlaceEntity {
+  name: string;
+  parentSpaceId?: string;
+  paused?: boolean;
+  order?: number;
+  logs: PlaceLog[];
+}
+
+export interface Asset extends PlaceEntity {
+  name: string;
+  spaceId?: string;
+  kind: 'equipo' | 'superficie' | 'sistema' | 'objeto';
+  status: 'activo' | 'en_observacion' | 'pausado' | 'retirado';
+  supplies?: string;
+  logs: PlaceLog[];
+}
+
+export interface CareItem extends PlaceEntity {
+  checklist?: ChecklistItem[];
+  text: string;
+  spaceId?: string;
+  assetId?: string;
+  intervalValue: number;
+  intervalUnit: RecurrenceUnit;
+  estimatedMinutes?: number;
+  lastExecutedAt?: string;
+  paused?: boolean;
+  pauseIntervals?: PauseInterval[];
+}
+
+export interface CareBlock {
+  id: string;
+  userId: string;
+  name: string;
+  date: string;
+  weekly?: boolean;
+  time?: string;
+  momentId?: string;
+  durationMinutes: number;
+  spaceId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CareInventory {
+  spaces: Space[];
+  assets: Asset[];
+  cares: CareItem[];
+  careBlocks: CareBlock[];
+}
+
+export type CareTarget = { kind: 'space' | 'asset' | 'care'; id: string; label: string };

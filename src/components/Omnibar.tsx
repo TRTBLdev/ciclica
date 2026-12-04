@@ -18,6 +18,7 @@ interface OmnibarProps {
     startTime: string;
     sessionStart?: string;
     elapsedSeconds: number;
+    careText?: string;
     isRunning: boolean;
   } | null;
   tasks: AppTask[];
@@ -343,7 +344,7 @@ export default function Omnibar({
   let activeTimerUI = null;
   if (activeTimer) {
     const task = tasks.find(t => t.id === activeTimer.taskId);
-    const taskName = task ? task.text : 'TAREA SIN NOMBRE';
+    const taskName = task?.text || activeTimer.careText || 'TAREA SIN NOMBRE';
     let totalSeconds = activeTimer.elapsedSeconds;
     if (activeTimer.isRunning) {
       const elapsedMs = new Date().getTime() - new Date(activeTimer.startTime).getTime();

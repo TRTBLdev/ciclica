@@ -33,6 +33,7 @@ export const INTENTION_SCALE_LABELS = {
 } as const;
 
 export function getIntentionItemLabel(item: IntentionItem, tasks: AppTask[]): string {
+  if (item.careTarget) return item.careTarget.label;
   if (item.targetType === 'counter') {
     if (item.counterName) return item.counterName;
     if (item.taskId) return tasks.find(task => task.id === item.taskId)?.text || 'Contador';
@@ -101,7 +102,7 @@ export function calculateHoursProgress(
   const relevantHistory = history.filter(h => {
     const recordDateStr = getHistoryDateKey(h);
     return (
-      taskIds.includes(h.taskId) &&
+      (taskIds.includes(h.taskId) || Boolean(h.careContext && item.areaName === h.careContext.category && !item.taskId && !item.projectId && !item.subCategory)) &&
       recordDateStr >= periodStart &&
       recordDateStr <= periodEnd &&
       h.duration !== undefined &&
@@ -249,7 +250,7 @@ export function calculateConsistencyProgress(
   const relevantHistory = history.filter(h => {
     const recordDateStr = getHistoryDateKey(h);
     return (
-      taskIds.includes(h.taskId) &&
+      (taskIds.includes(h.taskId) || Boolean(h.careContext && item.areaName === h.careContext.category && !item.taskId && !item.projectId && !item.subCategory)) &&
       recordDateStr >= periodStart &&
       recordDateStr <= periodEnd
     );
@@ -340,6 +341,49 @@ export function calculateItemProgress(
   completion?: { completed: boolean; current: number; target: number; percent: number; unit: string; taskName: string };
   counter?: { current: number; target: number; percent: number; unit: string; hoursSpent: number; isDone: boolean };
 } {
+  if (item.careTarget) {
+    const scope = item.careTarget;
+    const accepts = (record: HistoryRecord, target: NonNullable<IntentionItem['careTarget']>) => {
+      const place = record.careContext;
+      if (!place) return false;
+      if (target.kind === 'space') return place.spaceIds.includes(target.id);
+      if (target.kind === 'asset') return place.assetId === target.id;
+      return record.taskId === target.id;
+    };
+    const childScopes = item.targetType === 'completion' ? [] : intentions.flatMap(intention =>
+      (intention.linkedItems ?? []).filter(link => link.parentItemId === item.id).flatMap(link => {
+        const child = intentions.find(candidate => candidate.id === link.childIntentionId);
+        const childItem = child?.items.find(candidate => candidate.id === link.childItemId);
+        return child && childItem?.targetType === item.targetType && childItem.careTarget
+          ? [{ target: childItem.careTarget, start: child.periodStart, end: child.periodEnd }] : [];
+      }));
+    const records = history.filter(record => {
+      const place = record.careContext;
+      if (!place) return false;
+      const date = getHistoryDateKey(record);
+      if (date < periodStart || date > periodEnd) return false;
+      return accepts(record, scope) && (!childScopes.length || childScopes.some(child =>
+        date >= child.start && date <= child.end && accepts(record, child.target)));
+    });
+    const unique = [...new Map(records.map(record => [record.id, record])).values()];
+    const executions = unique.filter(record => record.isCompletion).length;
+    const percent = (current: number, target: number) => target > 0 ? Math.min(100, current / target * 100) : 0;
+    if (item.targetType === 'hours') {
+      const current = unique.reduce((hours, record) => hours + Math.max(0, record.duration ?? 0), 0);
+      const target = item.targetHours ?? 0;
+      return { type: 'hours', hours: { current, target, percent: percent(current, target) } };
+    }
+    if (item.targetType === 'executions') {
+      const target = item.targetCount ?? 0;
+      return { type: 'counter', counter: { current: executions, target, percent: percent(executions, target),
+        unit: 'ejecuciones', hoursSpent: 0, isDone: target > 0 && executions >= target } };
+    }
+    if (item.targetType === 'completion') {
+      const current = executions ? 1 : 0;
+      return { type: 'completion', completion: { completed: !!current, current, target: 1,
+        percent: current * 100, unit: '', taskName: scope.label } };
+    }
+  }
   // Find all child items linked to this parent item across all intentions
   const childLinks: LinkedItem[] = [];
   intentions.forEach(intent => {

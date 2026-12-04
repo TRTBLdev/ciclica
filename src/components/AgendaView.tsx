@@ -12,7 +12,12 @@ import { isTaskEffectivelyPaused } from '../domain/pause';
 import { getCommitmentLabelsForTask, getWeeklyCommitmentSummaries } from '../domain/commitmentProgress';
 import CommitmentProgressPanel from './CommitmentProgressPanel';
 
+import { CareBlockList } from './CareBlockEditor';
+import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
+
 interface Props {
+  careBlocks?: import('../types').CareBlock[];
+  onChooseCare?: (id?: string) => void;
   config: Config | null;
   tasks: AppTask[];
   history?: HistoryRecord[];
@@ -118,7 +123,7 @@ function getIsoWeekday(d: Date): number {
   return day === 0 ? 7 : day;
 }
 
-export default function AgendaView({ config, tasks, history = [], intentions = [], progressSnapshots = [], onUpdateTask, onAddTask, onDeleteTask, openBacklogOnRequest, onBacklogOpened, onNavigate }: Props) {
+export default function AgendaView({ careBlocks = [], onChooseCare, config, tasks, history = [], intentions = [], progressSnapshots = [], onUpdateTask, onAddTask, onDeleteTask, openBacklogOnRequest, onBacklogOpened, onNavigate }: Props) {
   // --- Navigation ---
   const [weekStart, setWeekStart] = useState(() => {
     const d = new Date();
@@ -294,11 +299,23 @@ export default function AgendaView({ config, tasks, history = [], intentions = [
     return 0;
   };
 
+  const careInSlot = (date: Date, slot: number) => blocksOnDate(careBlocks, formatDateISO(date)).filter(block => {
+    const { time } = resolveCareBlock(block, config?.separators, formatDateISO(date));
+    return (time && timeSlots.length ? getSlotIdxForTime(time) : -1) === slot;
+  });
+  const renderCareRow = (slot: number) => onChooseCare && weekDays.some(day => careInSlot(day, slot).length > 0) && (
+    <div className="grid min-w-[700px] grid-cols-7 gap-2 md:min-w-0">
+      {weekDays.map(day => <div key={formatDateISO(day)} className="min-w-0 border-l border-border-line/40 px-2">
+        <CareBlockList blocks={careInSlot(day, slot)} date={formatDateISO(day)} config={config} onChoose={onChooseCare} />
+      </div>)}
+    </div>
+  );
+
   // Total items scheduled in a specific slot across the week
   const getSlotWeeklyItemCount = (slotIdx: number) => {
     let total = 0;
     weekDays.forEach(d => {
-      total += getScheduledForDate(d).filter(t => getSlotIdxForTime(t.hora!) === slotIdx).length;
+      total += careInSlot(d, slotIdx).length + getScheduledForDate(d).filter(t => getSlotIdxForTime(t.hora!) === slotIdx).length;
     });
     return total;
   };
@@ -678,6 +695,7 @@ export default function AgendaView({ config, tasks, history = [], intentions = [
 
         {/* Collapsible Accordion Block Time Slots */}
         <div className="w-full">
+          {renderCareRow(-1)}
           {timeSlots.map((slot, slotIdx) => {
             const isOpen = Boolean(openSlots[slotIdx]);
             const itemCount = getSlotWeeklyItemCount(slotIdx);
@@ -738,7 +756,8 @@ export default function AgendaView({ config, tasks, history = [], intentions = [
                 {/* 7-Column Grid Rows for Accordion Content */}
                 {isOpen && (
                   <div className="flex flex-col gap-2 min-w-[700px] md:min-w-0 w-full p-2 border-b border-border-line/15 bg-base animate-in fade-in duration-150">
-                    {taskRows.length === 0 ? (
+                    {renderCareRow(slotIdx)}
+                    {taskRows.length === 0 && itemCount > 0 ? null : taskRows.length === 0 ? (
                       <div className="text-[10px] text-text-dim/40 font-mono py-2 text-center">
                         Sin actividades programadas en este bloque
                       </div>

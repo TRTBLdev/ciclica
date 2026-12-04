@@ -8,6 +8,7 @@ import Select from './ui/Select';
 import GanttChart from './GanttChart';
 
 interface IntentionFormProps {
+  inventory?: import('../types').CareInventory;
   isOpen: boolean;
   onClose: () => void;
   config: Config;
@@ -29,6 +30,7 @@ interface IntentionFormProps {
 }
 
 export default function IntentionForm({
+  inventory,
   isOpen,
   onClose,
   config,
@@ -132,6 +134,7 @@ export default function IntentionForm({
 
       // Clean up other properties when switching levels/types to avoid state leaking
       if (updates.targetType) {
+        if (updates.targetType === 'consistency' || (updates.targetType === 'completion' && merged.careTarget?.kind !== 'care')) delete merged.careTarget;
         if (updates.targetType === 'hours') {
           delete merged.targetDays;
           merged.targetHours = merged.targetHours || 1;
@@ -166,7 +169,8 @@ export default function IntentionForm({
       for (const item of items) {
         if (item.targetType === 'hours' && (!item.targetHours || item.targetHours <= 0)) isValid = false;
         if (item.targetType === 'consistency' && (!item.targetDays || item.targetDays <= 0)) isValid = false;
-        if (item.targetType === 'completion' && !item.projectId && !item.taskId) isValid = false;
+        if (item.targetType === 'completion' && !item.projectId && !item.taskId && item.careTarget?.kind !== 'care') isValid = false;
+        if (item.targetType === 'executions' && (!item.careTarget || !item.targetCount || item.targetCount < 1)) isValid = false;
       }
       if (!isValid) return;
 
@@ -372,13 +376,35 @@ export default function IntentionForm({
                                       options={[
                                         { value: 'hours', label: 'Horas' },
                                         { value: 'consistency', label: 'Consistencia' },
-                                        { value: 'completion', label: 'Completación' },
+                                        { value: 'completion', label: 'Hito' },
+                                        ...(inventory ? [{ value: 'executions', label: 'Ejecuciones' }] : []),
                                       ]}
                                       className="font-mono"
                                     />
                                   </div>
 
                                   {/* Bind level selector */}
+                                  {inventory && item.targetType !== 'consistency' && item.targetType !== 'counter' && <label className="flex min-w-0 flex-col text-xs text-text-dim">
+                                    Espacio, activo o cuidado
+                                    <select className="w-full border-b border-border-line bg-base py-1 text-text-main" value={item.careTarget?.id ?? ''} disabled={isPastPeriod} onChange={event => {
+                                      const id = event.target.value;
+                                      const space = inventory.spaces.find(candidate => candidate.id === id);
+                                      const asset = inventory.assets.find(candidate => candidate.id === id);
+                                      const care = inventory.cares.find(candidate => candidate.id === id);
+                                      const target = care ? { kind: 'care' as const, id, label: care.text }
+                                        : asset ? { kind: 'asset' as const, id, label: asset.name }
+                                        : space ? { kind: 'space' as const, id, label: space.name } : undefined;
+                                      handleUpdateItem(item.id, target ? {
+                                        careTarget: target, areaName: (space ?? asset ?? care)?.category,
+                                        taskId: undefined, projectId: undefined, subCategory: undefined,
+                                      } : { careTarget: undefined });
+                                    }}>
+                                      <option value="">Elegir ficha</option>
+                                      {item.targetType !== 'completion' && inventory.spaces.map(space => <option key={space.id} value={space.id}>{space.category} · {space.name}</option>)}
+                                      {item.targetType !== 'completion' && inventory.assets.map(asset => <option key={asset.id} value={asset.id}>{asset.category} · {asset.name}</option>)}
+                                      {inventory.cares.map(care => <option key={care.id} value={care.id}>{care.category} · {care.text}</option>)}
+                                    </select>
+                                  </label>}
                                   <div className="w-[110px] sm:w-auto">
                                     <Select
                                       variant="underline"
@@ -516,6 +542,8 @@ export default function IntentionForm({
                                       </div>
                                     )}
 
+                                    {item.targetType === 'executions' && <input aria-label="Meta de ejecuciones" type="number" min={1} value={item.targetCount ?? ''} disabled={isPastPeriod}
+                                      className="w-16 border-b border-border-line bg-base" onChange={event => handleUpdateItem(item.id, { targetCount: Number(event.target.value) })} />}
                                     {item.targetType === 'consistency' && (
                                       <div className="flex items-center gap-1.5">
                                         <input

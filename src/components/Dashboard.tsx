@@ -5,7 +5,7 @@ import Omnibar from './Omnibar';
 import Onboarding from './Onboarding';
 import { calculateBiologicalPhase } from '../domain/cycle';
 import { cn, isSameDay } from '../lib/utils';
-import { AppTask, HistoryRecord, ProgressSnapshot } from '../types';
+import { AppTask, HistoryRecord, ProgressSnapshot, PlaceSnapshot } from '../types';
 import { isPulseSafeDayConfirmation, normalizePulsePolarity } from '../domain/trackingProgress';
 import { UserSession } from '../App';
 import { ToastProvider } from './ToastProvider';
@@ -22,6 +22,11 @@ import {
   isRoutineReadyToClose,
 } from '../domain/occurrenceResults';
 
+import { isCarePaused, reconcileCarePauses } from '../domain/care';
+import CareIntentionForm from './CareIntentionForm';
+import CareHistoryForm from './CareHistoryForm';
+import CareBlockEditor from './CareBlockEditor';
+
 const HoyView = lazy(() => import('./HoyView'));
 const SintoniaView = lazy(() => import('./SintoniaView'));
 const EstrategiaView = lazy(() => import('./EstrategiaView'));
@@ -31,7 +36,8 @@ const IntentionForm = lazy(() => import('./IntentionForm'));
 
 export default function Dashboard({ user, onSignOut }: { user: UserSession; onSignOut: () => void }) {
   const [currentView, setCurrentView] = useState<'hoy' | 'sintonia' | 'estrategia' | 'bitacora' | 'configuracion'>('hoy');
-  const [estrategiaTab, setEstrategiaTab] = useState<'areas' | 'proyectos' | 'rutinas' | 'pausados'>('areas');
+  const [careSpace, setCareSpace] = useState<string>();
+  const [estrategiaTab, setEstrategiaTab] = useState<'areas' | 'proyectos' | 'rutinas' | 'pausados' | 'espacios'>('areas');
   const [bitacoraTab, setBitacoraTab] = useState<'agenda' | 'intenciones' | 'reportes' | 'seguimiento' | 'historial' | 'archivo'>('agenda');
   const [openAgendaBacklog, setOpenAgendaBacklog] = useState(false);
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
@@ -42,6 +48,17 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     return localStorage.getItem('ciclica_sidebar_collapsed') === 'true';
   });
   const completionLocksRef = useRef(new Set<string>());
+
+  const [careDetail, setCareDetail] = useState<string>();
+  const [careHistoryTarget, setCareHistoryTarget] = useState<string>();
+
+  const chooseCare = (spaceId?: string, detail?: string) => {
+    setCareDetail(detail);
+    setCareSpace(spaceId);
+    setCurrentView('estrategia');
+    setEstrategiaTab('espacios');
+    setFocusTaskId(null);
+  };
 
   const toggleSidebar = () => {
     setIsSidebarCollapsed(prev => {
@@ -82,7 +99,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     }
   };
 
-  const { config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention } = useData(user.uid);
+  const { inventory, updateInventory, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention } = useData(user.uid);
 
   useEffect(() => {
     if (config?.theme === 'kyoto-dusk') {
@@ -102,6 +119,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     startTime: string;
     sessionStart?: string;
     elapsedSeconds: number;
+    careContext?: PlaceSnapshot;
+    careText?: string;
     isRunning: boolean;
   } | null>(() => {
     try {
@@ -181,7 +200,18 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     const finalHours = Math.max(0.01, parseFloat((totalSecs / 3600).toFixed(2)));
     const targetTask = tasks.find(t => t.id === activeTimer.taskId);
 
-    if (targetTask) {
+    if (activeTimer.careContext) {
+      const date = new Date().toISOString();
+      if (totalSecs > 0 || completeTask) {
+        const saveCare = completeTask ? completeCare : addHistory;
+        void saveCare({
+          userId: user.uid, taskId: activeTimer.taskId, date, createdAt: date,
+          duration: Math.max(0, totalSecs) / 3600, isCompletion: completeTask,
+          careContext: activeTimer.careContext, taskSnapshotText: activeTimer.careText,
+          startTime: activeTimer.sessionStart || activeTimer.startTime, endTime: date,
+        });
+      }
+    } else if (targetTask) {
       const sessionStart = activeTimer.sessionStart || activeTimer.startTime;
       const endTime = new Date().toISOString();
       if (completeTask && targetTask.type !== 'Rutina') {
@@ -677,7 +707,10 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
           )}>
             <Suspense fallback={<ViewLoader />}>
               {currentView === 'hoy' && (
+                <>
                 <HoyView
+                  careBlocks={inventory.careBlocks}
+                  onChooseCare={chooseCare}
                   config={config}
                   tasks={tasks}
                   history={history}
@@ -696,7 +729,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
                   onStartTimer={handleStartTimer}
                   onUpdateConfig={updateConfig}
                   onNavigate={handleNavigate}
-                />
+                /></>
               )}
               {currentView === 'sintonia' && (
                 <SintoniaView
@@ -707,6 +740,46 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               )}
               {currentView === 'estrategia' && (
                 <EstrategiaView
+                  espacios={{
+                    inventory, config, history, tasks, initialTarget: careSpace, initialDetail: careDetail, activeCareId: activeTimer?.careContext ? activeTimer.taskId : undefined,
+                    onAgenda: () => handleNavigate('agenda'),
+                    onTask: task => handleNavigate(task.parentId ? 'proyectos' : 'hoy', task.id),
+                    onHistory: id => {
+                      setCareHistoryTarget(id);
+                      handleNavigate('completadas');
+                    },
+                    onUpdate: next => {
+                      const activeCare = activeTimer?.careContext && next.cares.find(care => care.id === activeTimer.taskId);
+                      if (activeCare && isCarePaused(activeCare, next)) handleStopTimer(false);
+                      updateInventory(reconcileCarePauses(inventory, next, new Date().toISOString()));
+                    },
+                    onLinkedTask: (text, category, targetId, isAsset, projectId) => {
+                      void addTask({
+                        userId: user.uid, text, category, type: 'Tarea', createdAt: new Date().toISOString(),
+                        fechaAparicion: projectId ? undefined : formatDateOnly(new Date()),
+                        parentId: projectId,
+                        linkedAssetId: isAsset ? targetId : undefined,
+                        linkedSpaceId: isAsset ? undefined : targetId,
+                      });
+                    },
+                    onPlay: (id, context, text) => {
+                      setShowOmnibar(true);
+                      const date = new Date().toISOString();
+                      setActiveTimer(current => current ?? {
+                        taskId: id, startTime: date, sessionStart: date, elapsedSeconds: 0, isRunning: true,
+                        careContext: context, careText: text,
+                      });
+                    },
+                    onCheck: (id, context, text) => {
+                      if (activeTimer?.taskId === id && activeTimer.careContext) {
+                        handleStopTimer(true);
+                        return;
+                      }
+                      const date = new Date().toISOString();
+                      completeCare({ userId: user.uid, taskId: id, date, createdAt: date,
+                        duration: 0, isCompletion: true, careContext: context, taskSnapshotText: text });
+                    },
+                  }}
                   config={config}
                   tasks={tasks}
                   history={history}
@@ -729,6 +802,16 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               )}
               {currentView === 'bitacora' && (
                 <BitacoraView
+                  careHistoryTarget={careHistoryTarget}
+                  clearCareHistoryTarget={() => setCareHistoryTarget(undefined)}
+                  onCareDetail={id => {
+                    if (inventory.spaces.some(space => space.id === id) || inventory.assets.some(asset => asset.id === id)) chooseCare(undefined, id);
+                  }}
+                  careBlocks={inventory.careBlocks}
+                  onChooseCare={chooseCare}
+                  careHistoryForm={<CareHistoryForm inventory={inventory} onAdd={addHistory} />}
+                  careIntentionForm={<CareIntentionForm inventory={inventory} config={config} onAdd={addIntention} onUpdate={updateIntention} history={history} tasks={tasks} intentions={intentions} />}
+                  careReservations={<CareBlockEditor inventory={inventory} config={config} onUpdate={updateInventory} onChoose={chooseCare} />}
                   config={config}
                   tasks={tasks}
                   history={history}
@@ -754,6 +837,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               )}
               {currentView === 'configuracion' && (
                 <ConfiguracionView
+                  inventory={inventory}
                   config={config}
                   onUpdateConfig={updateConfig}
                   tasks={tasks}
@@ -835,6 +919,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
         {showIntentionForm && config && (
           <Suspense fallback={null}>
             <IntentionForm
+              inventory={inventory}
               isOpen={showIntentionForm}
               onClose={() => setShowIntentionForm(false)}
               config={config}

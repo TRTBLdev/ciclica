@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Settings, Download, Upload, LogOut, Trash2, Check, Calendar } from 'lucide-react';
-import { Config } from '../types';
+import { CareInventory, Config } from '../types';
 import { cn } from '../lib/utils';
 import { formatDateOnly, parseDateOnly } from '../domain/recurrenceProgress';
 import {
@@ -8,6 +8,7 @@ import {
   getIcsRangeFilename,
   getRangeActivitiesForExport,
 } from '../domain/calendarExport';
+import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
 import { useToast } from './ToastProvider';
 import SeparatorForm from './SeparatorForm';
 import Select from './ui/Select';
@@ -27,6 +28,7 @@ export function getIcsExportFilename(targetDate: string | Date = new Date()): st
 export { getIcsRangeFilename };
 
 interface Props {
+  inventory?: CareInventory;
   config: Config | null;
   onUpdateConfig: (c: Partial<Config>) => void;
   tasks: any[];
@@ -34,13 +36,13 @@ interface Props {
   progressSnapshots: any[];
   intentions?: any[];
   onSignOut: () => void;
-  importLocalData: (tasks: any[], history: any[], config: any, intentions?: any[], progressSnapshots?: any[]) => void;
-  mergeLocalData: (tasks: any[], history: any[], config: any, intentions?: any[], progressSnapshots?: any[]) => void;
+  importLocalData: (tasks: any[], history: any[], config: any, intentions?: any[], progressSnapshots?: any[], inventory?: Record<string, unknown>) => void;
+  mergeLocalData: (tasks: any[], history: any[], config: any, intentions?: any[], progressSnapshots?: any[], inventory?: Record<string, unknown>) => void;
   clearPartialData: (type: 'ciclos' | 'habitos' | 'tareas' | 'intenciones') => void;
   onNavigate?: (view: any) => void;
 }
 
-export default function ConfiguracionView({ config, onUpdateConfig, tasks, history, progressSnapshots, intentions, onSignOut, importLocalData, mergeLocalData, clearPartialData }: Props) {
+export default function ConfiguracionView({ inventory, config, onUpdateConfig, tasks, history, progressSnapshots, intentions, onSignOut, importLocalData, mergeLocalData, clearPartialData }: Props) {
   const [importStatus, setImportStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [editingSepIdx, setEditingSepIdx] = useState<number | null>(null);
   const [isAddingMoment, setIsAddingMoment] = useState(false);
@@ -50,7 +52,7 @@ export default function ConfiguracionView({ config, onUpdateConfig, tasks, histo
     const filename = getExportFilename(type);
 
     if (type === 'all') {
-      dataToExport = { tasks, history, progressSnapshots, config, intentions };
+      dataToExport = { tasks, history, progressSnapshots, config, intentions, ...inventory };
     } else if (type === 'ciclos') {
       dataToExport = { config: { cycleConfig: config?.cycleConfig } };
     } else if (type === 'habitos') {
@@ -115,6 +117,18 @@ export default function ConfiguracionView({ config, onUpdateConfig, tasks, histo
       }
 
       const items = getRangeActivitiesForExport(tasks, history, progressSnapshots, icsStartDate, icsEndDate);
+      const day = new Date(startObj);
+      while (day <= endObj) {
+        const date = formatDateOnly(day);
+        for (const block of blocksOnDate(inventory?.careBlocks ?? [], date)) {
+          const { time } = resolveCareBlock(block, config?.separators, date);
+          if (time) items.push({ date, task: {
+            id: block.id, userId: block.userId, text: block.name, hora: time, duracion: block.durationMinutes / 60,
+            type: 'Tarea', createdAt: block.createdAt,
+          } });
+        }
+        day.setDate(day.getDate() + 1);
+      }
       const icsContent = generateIcsCalendarForRange(items, tasks);
       const filename = getIcsRangeFilename(icsStartDate, icsEndDate);
 
@@ -146,9 +160,9 @@ export default function ConfiguracionView({ config, onUpdateConfig, tasks, histo
     reader.onload = (event) => {
       try {
         const imported = JSON.parse(event.target?.result as string);
-        if (imported.tasks || imported.history || imported.config || imported.intentions || imported.progressSnapshots) {
+        if (imported.tasks || imported.history || imported.config || imported.intentions || imported.progressSnapshots || imported.spaces || imported.assets || imported.cares || imported.careBlocks) {
           if (window.confirm("⚠️ Importar Bóveda Completa reemplazará TODOS tus datos actuales. Si deseas combinar datos, usa las opciones parciales. ¿Continuar?")) {
-            importLocalData(imported.tasks || [], imported.history || [], imported.config || {}, imported.intentions || [], imported.progressSnapshots || []);
+            importLocalData(imported.tasks || [], imported.history || [], imported.config || {}, imported.intentions || [], imported.progressSnapshots || [], imported);
             setImportStatus('success');
             showToast("¡Cíclica Vault importado con éxito!", "success");
             setTimeout(() => window.location.reload(), 1500);
@@ -173,8 +187,8 @@ export default function ConfiguracionView({ config, onUpdateConfig, tasks, histo
     reader.onload = (event) => {
       try {
         const imported = JSON.parse(event.target?.result as string);
-        if (imported.tasks || imported.history || imported.config || imported.intentions || imported.progressSnapshots) {
-          mergeLocalData(imported.tasks || [], imported.history || [], imported.config || null, imported.intentions || [], imported.progressSnapshots || []);
+        if (imported.tasks || imported.history || imported.config || imported.intentions || imported.progressSnapshots || imported.spaces || imported.assets || imported.cares || imported.careBlocks) {
+          mergeLocalData(imported.tasks || [], imported.history || [], imported.config || null, imported.intentions || [], imported.progressSnapshots || [], imported);
           setImportStatus('success');
           showToast("Datos parciales combinados con éxito!", "success");
           setTimeout(() => window.location.reload(), 1500);

@@ -178,7 +178,7 @@ export default function DedicationChart({ tasks, history, periodStart, periodEnd
         const taskId = originalTask ? originalTask.id : h.taskId;
         const text = originalTask ? originalTask.text : (h.taskSnapshotText || '(Elemento Eliminado)');
         const type = originalTask ? originalTask.type : 'Tarea';
-        const area = originalTask ? (originalTask.category || 'Sin Área') : 'Sin Área';
+        const area = h.careContext?.category ?? originalTask?.category ?? 'Sin Área';
 
         if (!standaloneNodes[taskId]) {
           standaloneNodes[taskId] = {
