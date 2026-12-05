@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarDays, BarChart3, CheckCircle2, BookOpen, Compass, X, Download } from 'lucide-react';
-import { Config, AppTask, HistoryRecord, Intention, ProgressSnapshot } from '../types';
+import { Config, AppTask, CareInventory, HistoryRecord, Intention, ProgressSnapshot } from '../types';
 import { cn } from '../lib/utils';
 import AgendaView from './AgendaView';
 import ReportesView from './ReportesView';
@@ -22,11 +22,8 @@ interface Props {
   careHistoryTarget?: string;
   clearCareHistoryTarget?: () => void;
   onCareDetail?: (id: string) => void;
-  careBlocks?: import('../types').CareBlock[];
-  onChooseCare?: (id?: string) => void;
-  careHistoryForm?: React.ReactNode;
-  careIntentionForm?: React.ReactNode;
-  careReservations?: React.ReactNode;
+  onOpenCare?: (careId: string) => void;
+  careInventory?: CareInventory;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -50,7 +47,7 @@ interface Props {
   onNavigate?: (view: string, taskId?: string) => void;
 }
 
-export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget, onCareDetail, careBlocks, onChooseCare, careReservations, careHistoryForm, careIntentionForm,
+export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget, onCareDetail, onOpenCare, careInventory,
   config,
   tasks,
   history,
@@ -395,10 +392,9 @@ export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget
 
         {activeTab === 'agenda' && (
           <div className="animate-in fade-in duration-200 w-full">
-            {careReservations}
             <AgendaView
-              careBlocks={careBlocks}
-              onChooseCare={onChooseCare}
+              careInventory={careInventory}
+              onOpenCare={onOpenCare}
               config={config}
               tasks={tasks}
               history={history}
@@ -416,8 +412,8 @@ export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget
 
         {activeTab === 'intenciones' && (
           <div className="animate-in fade-in duration-200 px-4 sm:px-6 lg:px-8 py-6 w-full text-left">
-            {careIntentionForm}
             <IntencionesPanelView
+              careInventory={careInventory}
               config={config}
               tasks={tasks}
               history={history}
@@ -451,11 +447,11 @@ export default function BitacoraView({ careHistoryTarget, clearCareHistoryTarget
 
         {activeTab === 'historial' && (
           <section className="animate-in fade-in duration-200 w-full">
-            {careHistoryForm}
-            {careHistoryTarget && <button className="mx-4 text-sm text-primary underline" onClick={clearCareHistoryTarget}>Quitar filtro de ficha</button>}
             <CompletadasView
               onCareDetail={onCareDetail}
               careHistoryTarget={careHistoryTarget}
+              clearCareHistoryTarget={clearCareHistoryTarget}
+              careInventory={careInventory}
               config={config}
               tasks={tasks}
               history={history}

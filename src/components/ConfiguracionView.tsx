@@ -8,7 +8,6 @@ import {
   getIcsRangeFilename,
   getRangeActivitiesForExport,
 } from '../domain/calendarExport';
-import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
 import { useToast } from './ToastProvider';
 import SeparatorForm from './SeparatorForm';
 import Select from './ui/Select';
@@ -117,18 +116,6 @@ export default function ConfiguracionView({ inventory, config, onUpdateConfig, t
       }
 
       const items = getRangeActivitiesForExport(tasks, history, progressSnapshots, icsStartDate, icsEndDate);
-      const day = new Date(startObj);
-      while (day <= endObj) {
-        const date = formatDateOnly(day);
-        for (const block of blocksOnDate(inventory?.careBlocks ?? [], date)) {
-          const { time } = resolveCareBlock(block, config?.separators, date);
-          if (time) items.push({ date, task: {
-            id: block.id, userId: block.userId, text: block.name, hora: time, duracion: block.durationMinutes / 60,
-            type: 'Tarea', createdAt: block.createdAt,
-          } });
-        }
-        day.setDate(day.getDate() + 1);
-      }
       const icsContent = generateIcsCalendarForRange(items, tasks);
       const filename = getIcsRangeFilename(icsStartDate, icsEndDate);
 

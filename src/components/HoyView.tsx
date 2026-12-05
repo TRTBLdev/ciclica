@@ -15,11 +15,11 @@ import {
   Anchor,
   ArrowUpRight,
   HeartHandshake,
-  Play,
 } from 'lucide-react';
 import {
   Config,
   CareInventory,
+  CareItem,
   AppTask,
   HistoryRecord,
   ProgressSnapshot,
@@ -31,6 +31,8 @@ import { getLunarDetailsForDate } from '../domain/lunar';
 import { extractSafeTime, timeToMins, isSameDay, cn } from '../lib/utils';
 import TaskItem from './TaskItem';
 import CategoryBadge from './ui/CategoryBadge';
+import TrackerIcon from './ui/TrackerIcon';
+import { CareStepCheck } from './CareChecklist';
 import FilterDropdown from './ui/FilterDropdown';
 import SortDropdown from './ui/SortDropdown';
 import Select from './ui/Select';
@@ -71,16 +73,13 @@ import {
   buildRoutineDurationSummaryIndex,
 } from '../domain/habitDuration';
 
-import { CareBlockList } from './CareBlockEditor';
-import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
 import { isCarePaused, orderCares } from '../domain/care';
 
 interface Props {
   careInventory?: CareInventory;
   onStartCare?: (id: string) => void;
   onCompleteCare?: (id: string) => void;
-  careBlocks?: import('../types').CareBlock[];
-  onChooseCare?: (id?: string) => void;
+  onUpdateCare?: (id: string, patch: Pick<CareItem, 'checklist'>) => void;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -136,7 +135,7 @@ const MOMENT_BORDER_CLASSES: Record<string, string> = {
   cyan: 'border-l-cyan-500/70',
 };
 
-export default function HoyView({ careBlocks = [], onChooseCare, careInventory, onStartCare, onCompleteCare,
+export default function HoyView({ careInventory, onStartCare, onCompleteCare, onUpdateCare,
   config,
   tasks,
   history,
@@ -183,6 +182,7 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
   const [selectedCommitmentId, setSelectedCommitmentId] = useState<string | null>(null);
   const [userMomentToggles, setUserMomentToggles] = useState<Record<string, boolean>>({});
   const [expandedDoneGroups, setExpandedDoneGroups] = useState<Record<string, boolean>>({});
+  const [expandedCares, setExpandedCares] = useState<Record<string, boolean>>({});
   const [sortCuandoPuedaBy, setSortCuandoPuedaBy] = useState('manual');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [filterArea, setFilterArea] = useState('Todas');
@@ -454,14 +454,6 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
 
   // Group into Momentos + Cuando pueda
   const moments = getMomentsForDate(config?.separators, currentDay);
-  const todayCareBlocks = blocksOnDate(careBlocks, currentDay);
-  const momentOfBlock = (block: import('../types').CareBlock) => {
-    const placement = resolveCareBlock(block, config?.separators, currentDay);
-    if (placement.momentId || !placement.time) return placement.momentId;
-    return resolveTaskMomentId({ hora: placement.time } as AppTask, moments);
-  };
-  const blocksForMoment = (momentId?: string) => todayCareBlocks.filter(block => momentOfBlock(block) === momentId);
-  const showCareBlocks = (momentId?: string) => onChooseCare && <CareBlockList blocks={blocksForMoment(momentId)} config={config} date={currentDay} onChoose={onChooseCare} />;
   const momentBuckets = new Map<string, {
     moment: ResolvedMoment;
     dueCares: ReturnType<typeof orderCares>;
@@ -497,6 +489,7 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
     }
   });
 
+  const careTime = (hora?: string) => hora && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora) ? hora : undefined;
   if (careInventory) {
     const dueCares = orderCares(careInventory.cares, history, clock).filter(entry =>
       (entry.state !== 'Fresco' || (Number.isFinite(entry.dueAt) && formatDateOnly(new Date(entry.dueAt)) === currentDay))
@@ -504,7 +497,7 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
       && (filterArea === 'Todas' || entry.care.category === filterArea));
     for (const entry of dueCares) {
       const { care } = entry;
-      const time = care.hora && /^([01]\d|2[0-3]):[0-5]\d$/.test(care.hora) ? care.hora : undefined;
+      const time = careTime(care.hora);
       const momentId = resolveTaskMomentId({ momentId: care.momentId, hora: time }, moments);
       if (momentId) {
         momentBuckets.get(momentId)!.dueCares.push(entry);
@@ -521,12 +514,19 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
     }
   }
 
+  const dueTime = (hora?: string | null) => {
+    const time = hora?.trim();
+    return time && /^([01]?\d|2[0-3]):[0-5]\d$/.test(time) ? timeToMins(time) : Infinity;
+  };
   const visibleMomentGroups = Array.from(momentBuckets.values())
     .sort((a, b) => timeToMins(a.moment.hora) - timeToMins(b.moment.hora))
-    .filter(group => group.dueCares.length > 0 || group.dueItems.length > 0 || group.optionalItems.length > 0 || group.doneItems.length > 0 || blocksForMoment(group.moment.id).length > 0)
+    .filter(group => group.dueCares.length > 0 || group.dueItems.length > 0 || group.optionalItems.length > 0 || group.doneItems.length > 0)
     .map(group => ({
       ...group,
-      dueItems: sortMomentEntries(group.dueItems),
+      dueRows: [
+        ...sortMomentEntries(group.dueItems).map(entry => ({ kind: 'task' as const, entry, time: dueTime(extractSafeTime(entry.task.hora)) })),
+        ...group.dueCares.map(entry => ({ kind: 'care' as const, entry, time: dueTime(careTime(entry.care.hora)) })),
+      ].sort((a, b) => a.time - b.time),
       optionalItems: sortMomentEntries(group.optionalItems),
       doneItems: sortMomentEntries(group.doneItems),
     }));
@@ -536,7 +536,7 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
   const defaultExpandedMomentId = getDefaultExpandedMomentId(
     visibleMomentGroups.map(group => ({
       moment: group.moment,
-      dueCount: group.dueItems.length + group.dueCares.length,
+      dueCount: group.dueRows.length,
       optionalCount: group.optionalItems.length,
     })),
     nowMins,
@@ -917,12 +917,12 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
             ) : (
               <div className="flex flex-col gap-3">
                 {visibleMomentGroups.map(group => {
-                  const { moment, dueItems, dueCares, optionalItems, doneItems } = group;
+                  const { moment, dueRows, optionalItems, doneItems } = group;
                   const isExpanded = userMomentToggles[moment.id] ?? (defaultExpandedMomentId === moment.id);
                   const isDoneListOpen = Boolean(expandedDoneGroups[moment.id]);
                   const dotClass = MOMENT_DOT_CLASSES[moment.color || ''] || 'bg-primary';
                   const borderClass = MOMENT_BORDER_CLASSES[moment.color || ''] || 'border-l-border-line';
-                  const dueCount = dueItems.length + dueCares.length;
+                  const dueCount = dueRows.length;
 
                   return (
                     <section
@@ -980,30 +980,64 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
 
                       {isExpanded && (
                         <div className="px-3 pb-3 pt-1 border-t border-border-line/25 flex flex-col gap-2 animate-in fade-in duration-150">
-                          {dueItems.length > 0 && (
+                          {dueRows.length > 0 && (
                             <ul className="m-0 list-none space-y-2 p-0">
-                              {dueItems.map(entry => (
-                                <li key={entry.task.id}>{renderTaskCard(entry)}</li>
-                              ))}
+                              {dueRows.map(row => {
+                                if (row.kind === 'task') {
+                                  return <li key={'task-' + row.entry.task.id}>{renderTaskCard(row.entry)}</li>;
+                                }
+                                const { care, state } = row.entry;
+                                const checklist = care.checklist ?? [];
+                                const canExpand = Boolean(care.notes || checklist.length);
+                                const expanded = Boolean(expandedCares[care.id]);
+                                const time = careTime(care.hora);
+                                const status = state === 'Fresco' ? 'Vence hoy' : state;
+                                const actionClass = 'grid h-6 w-7 shrink-0 place-items-center rounded hover:bg-base-dim/50 focus-visible:outline-2 focus-visible:outline-primary';
+                                return <li key={'care-' + care.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)_1.5rem] items-start gap-x-3 p-4 md:gap-x-4">
+                                  <span className="mt-1 grid size-5 place-items-center text-accent">
+                                    <HeartHandshake size={16} aria-hidden="true" />
+                                  </span>
+                                  <p className="break-words text-base font-normal text-text-main">{care.text}</p>
+                                  {canExpand && <button type="button"
+                                    className={cn(actionClass, 'w-6 text-[#a2b29f] hover:text-text-main')}
+                                    aria-label={(expanded ? 'Ocultar detalles de ' : 'Mostrar detalles de ') + care.text}
+                                    aria-expanded={expanded} onClick={() => setExpandedCares(previous => ({ ...previous, [care.id]: !previous[care.id] }))}>
+                                    {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                  </button>}
+                                  <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-1 [grid-column:2/-1] sm:gap-x-2 sm:gap-y-1.5 sm:[grid-column:2/3]">
+                                    <CategoryBadge area={care.category} config={config} />
+                                    <p className="contents font-mono text-[10px] leading-5 text-text-dim">
+                                      {time && <time dateTime={time}>{time}</time>}
+                                      <span>{time && <span className="hidden sm:inline" aria-hidden="true"> · </span>}{status}</span>
+                                    </p>
+                                    {(onStartCare || onCompleteCare) && <div className="ml-auto flex shrink-0 items-center">
+                                      {onStartCare && <button type="button" disabled={Boolean(activeTimer)}
+                                        className={cn(actionClass, 'disabled:opacity-50')}
+                                        aria-label={'Iniciar timer de ' + care.text} onClick={() => onStartCare(care.id)}>
+                                        <TrackerIcon className="size-3.5 text-[#b45f06] [.theme-kyoto-dusk_&]:text-amber-400" />
+                                      </button>}
+                                      {onCompleteCare && <button type="button"
+                                        className={cn(actionClass, 'text-primary')}
+                                        aria-label={'Completar ' + care.text} onClick={() => onCompleteCare(care.id)}>
+                                        <CheckCircle2 size={14} />
+                                      </button>}
+                                    </div>}
+                                  </div>
+                                  {canExpand && expanded && <div className="col-span-2 col-start-2 mt-3 space-y-1">
+                                    {care.notes && <p className="whitespace-pre-wrap break-words text-sm text-text-dim">{care.notes}</p>}
+                                    {checklist.length > 0 && <ul className="m-0 list-none p-0">
+                                      {checklist.map(step => <li key={step.id} className="flex items-center gap-2 text-sm">
+                                        <CareStepCheck step={step} disabled={!onUpdateCare} onToggle={() => onUpdateCare?.(care.id, {
+                                          checklist: checklist.map(item => item.id === step.id ? { ...item, done: !item.done } : item),
+                                        })} />
+                                        <span className={step.done ? 'text-text-dim line-through' : ''}>{step.text}</span>
+                                      </li>)}
+                                    </ul>}
+                                  </div>}
+                                </li>;
+                              })}
                             </ul>
                           )}
-
-                          {dueCares.length > 0 && <ul className="divide-y divide-border-line/50">
-                            {dueCares.map(({ care, state }) => <li key={care.id} className="flex items-center gap-2 px-2 py-1">
-                              <HeartHandshake size={16} className="shrink-0 text-accent" aria-hidden="true" />
-                              <div className="min-w-0 flex-1">
-                                <p className="break-words text-sm font-medium text-text-main">{care.text}</p>
-                                <p className="text-xs text-text-dim">{[care.hora, state === 'Fresco' ? 'Vence hoy' : state].filter(Boolean).join(' · ')}</p>
-                              </div>
-                              {onStartCare && <button type="button" disabled={Boolean(activeTimer)}
-                                className="grid size-10 shrink-0 place-items-center rounded-full text-text-dim hover:bg-base-dim disabled:opacity-50"
-                                aria-label={'Iniciar timer de ' + care.text} onClick={() => onStartCare(care.id)}><Play size={15} /></button>}
-                              {onCompleteCare && <button type="button"
-                                className="grid size-10 shrink-0 place-items-center rounded-full text-primary hover:bg-base-dim"
-                                aria-label={'Completar ' + care.text} onClick={() => onCompleteCare(care.id)}><CheckCircle2 size={16} /></button>}
-                            </li>)}
-                          </ul>}
-                          {showCareBlocks(moment.id)}
                           {optionalItems.length > 0 && (
                             <ul className="m-0 list-none space-y-2 p-0">
                               {optionalItems.map(entry => (
@@ -1089,8 +1123,7 @@ export default function HoyView({ careBlocks = [], onChooseCare, careInventory, 
 
             {showCuandoPueda && (
               <div className="animate-in duration-200 fade-in flex flex-col gap-2">
-                {showCareBlocks()}
-                {sortedCuandoPuedaDue.length === 0 && sortedCuandoPuedaOptional.length === 0 && cuandoPuedaDone.length === 0 && !blocksForMoment().length ? (
+                {sortedCuandoPuedaDue.length === 0 && sortedCuandoPuedaOptional.length === 0 && cuandoPuedaDone.length === 0 ? (
                   <p className="text-xs text-[#a2b29f] text-left pl-2">Sin elementos flexibles.</p>
                 ) : (
                   <>

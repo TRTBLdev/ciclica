@@ -19,7 +19,7 @@ import {
   BookOpen,
   CheckSquare
 } from 'lucide-react';
-import { Config, AppTask, HistoryRecord, Intention, IntentionItem, IntentionScale, ProgressSnapshot } from '../types';
+import { Config, AppTask, CareInventory, CareTarget, HistoryRecord, Intention, IntentionItem, IntentionScale, ProgressSnapshot } from '../types';
 import { cn } from '../lib/utils';
 import { formatLocalDate, parseLocalDate, findIntentionForPeriod } from '../domain/periodUtils';
 import { getHistoryDateKey, getProjectForTask } from '../domain/workTracking';
@@ -30,6 +30,7 @@ import AreaWheelChart from './AreaWheelChart';
 import Select from './ui/Select';
 
 interface Props {
+  careInventory?: CareInventory;
   config: Config | null;
   tasks: AppTask[];
   history: HistoryRecord[];
@@ -40,6 +41,27 @@ interface Props {
   onDeleteIntention: (id: string) => void;
   onUpdateTask?: (id: string, updates: Partial<AppTask>) => void;
   onAddTask?: (task: Omit<AppTask, 'id'>) => void;
+}
+
+type CareMetric = 'hours' | 'executions' | 'completion';
+
+function renderCareMetric(
+  allowsMilestone: boolean, metric: CareMetric, goal: number,
+  onMetricChange: (metric: CareMetric) => void, onGoalChange: (goal: number) => void,
+) {
+  return <>
+    <Select variant="underline" ariaLabel="Métrica del compromiso" value={metric}
+      options={[
+        { value: 'hours', label: 'Horas' }, { value: 'executions', label: 'Ejecuciones' },
+        ...(allowsMilestone ? [{ value: 'completion', label: 'Hito' }] : []),
+      ]} onChange={value => onMetricChange(value as CareMetric)} />
+    {metric !== 'completion' && <label className="flex flex-wrap items-center gap-2 text-xs">
+      {metric === 'hours' ? 'Horas totales' : 'Meta de ejecuciones'}
+      <input type="number" min={metric === 'hours' ? 0.1 : 1} step={metric === 'hours' ? 'any' : 1}
+        className="w-20 border-b border-border-line bg-base py-1 font-mono" required value={goal}
+        onChange={event => onGoalChange(Number(event.target.value))} />
+    </label>}
+  </>;
 }
 
 interface QuarterInfo {
@@ -56,6 +78,7 @@ const MONTH_NAMES_ES = [
 ];
 
 export default function IntencionesPanelView({
+  careInventory,
   config,
   tasks,
   history,
@@ -224,7 +247,11 @@ export default function IntencionesPanelView({
 
   // State for Add Commitment Form modal/inline
   const [addingCommitmentQ, setAddingCommitmentQ] = useState<string | null>(null);
-  const [commitmentType, setCommitmentType] = useState<'routine_habit' | 'hours' | 'counter' | 'milestone'>('routine_habit');
+  const [commitmentType, setCommitmentType] = useState<'routine_habit' | 'hours' | 'counter' | 'milestone' | 'care'>('routine_habit');
+  const [careTargetKey, setCareTargetKey] = useState('');
+  const [careMetric, setCareMetric] = useState<CareMetric>('hours');
+  const [careGoal, setCareGoal] = useState(1);
+  const [editingCare, setEditingCare] = useState<{ ownerId: string; itemId: string; metric: CareMetric; target: string; goal: number }>();
 
   // Routine / Habit
   const [selectedRoutineHabitId, setSelectedRoutineHabitId] = useState<string>('');
@@ -267,11 +294,37 @@ export default function IntencionesPanelView({
     return tasks.filter(t => t.parentId === selectedProjectId);
   }, [tasks, selectedProjectId]);
   const trackableTasks = useMemo(() => tasks.filter(t => t.type === 'Tarea' || t.type === 'Hábito'), [tasks]);
+  const careOptions: (CareTarget & { category: string; key: string })[] = [
+    ...(careInventory?.spaces ?? []).map(item => ({ kind: 'space' as const, id: item.id, label: item.name, category: item.category, key: 'space:' + item.id })),
+    ...(careInventory?.assets ?? []).map(item => ({ kind: 'asset' as const, id: item.id, label: item.name, category: item.category, key: 'asset:' + item.id })),
+    ...(careInventory?.cares ?? []).map(item => ({ kind: 'care' as const, id: item.id, label: item.text, category: item.category, key: 'care:' + item.id })),
+  ];
+  const careSelector = (value: string, onChange: (value: string) => void, previous?: CareTarget) => <Select
+    variant="underline" searchable ariaLabel="Seleccionar espacio, activo o cuidado"
+    value={value} onChange={onChange} options={[
+      { value: '', label: 'Elegir ficha' },
+      ...careOptions.map(target => ({
+        value: target.key, label: target.label, group: target.category + ' · ' + ({ space: 'Espacios', asset: 'Activos', care: 'Cuidados' })[target.kind],
+      })),
+      ...(previous && !careOptions.some(option => option.key === previous.kind + ':' + previous.id)
+        ? [{ value: previous.kind + ':' + previous.id, label: previous.label + ' (ficha no disponible)' }] : []),
+    ]} />;
 
   const submitNewCommitment = (q: QuarterInfo) => {
     let newItem: IntentionItem | null = null;
 
-    if (commitmentType === 'routine_habit') {
+    if (commitmentType === 'care') {
+      const target = careOptions.find(option => option.key === careTargetKey);
+      if (!target || (careMetric === 'completion' && target.kind !== 'care')) return;
+      if (careMetric === 'hours' && (!Number.isFinite(careGoal) || careGoal <= 0)) return;
+      if (careMetric === 'executions' && (!Number.isInteger(careGoal) || careGoal < 1)) return;
+      newItem = {
+        id: crypto.randomUUID(), targetType: careMetric,
+        careTarget: { kind: target.kind, id: target.id, label: target.label }, areaName: target.category,
+        ...(careMetric === 'hours' ? { targetHours: careGoal } : {}),
+        ...(careMetric === 'executions' ? { targetCount: careGoal } : {}),
+      };
+    } else if (commitmentType === 'routine_habit') {
       const targetId = selectedRoutineHabitId || allHabitsAndRoutines[0]?.id;
       if (!targetId) return;
       const targetTask = tasks.find(t => t.id === targetId);
@@ -399,6 +452,7 @@ export default function IntencionesPanelView({
     setIsCreatingNewCounterTask(false);
     setSelectedMilestoneTaskId('');
     setSelectedProjectId('');
+    setCareTargetKey('');
   };
 
   // Calculation helpers for real-time progress of commitments
@@ -476,6 +530,69 @@ export default function IntencionesPanelView({
 
     return { current: 0, target: 1, unit: '', label: 'Sin datos', percentProgress: 0, isDone: false };
   };
+
+  const renderCareCommitment = (owner: Intention, item: IntentionItem) => {
+    const target = item.careTarget!;
+    const progress = calculateCommitmentProgress(item, owner.periodStart, owner.periodEnd);
+    const draft = editingCare?.itemId === item.id && editingCare.ownerId === owner.id ? editingCare : undefined;
+    const metric = item.targetType === 'hours' || item.targetType === 'executions' ? item.targetType : 'completion';
+    const targetKey = target.kind + ':' + target.id;
+    const selected = draft && careOptions.find(option => option.key === draft.target);
+    const valid = draft && (selected || draft.target === targetKey)
+      && (draft.metric !== 'completion' || (selected ?? target).kind === 'care')
+      && (draft.metric === 'completion' || (Number.isFinite(draft.goal) && draft.goal > 0
+        && (draft.metric !== 'executions' || Number.isInteger(draft.goal))));
+    return <div key={owner.id + ':' + item.id} className="min-w-0 space-y-1.5 py-1">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2">
+          {metric === 'hours' ? <Clock className="size-3.5 shrink-0 text-text-dim" /> : metric === 'executions'
+            ? <Repeat className="size-3.5 shrink-0 text-text-dim" /> : <CheckSquare className="size-3.5 shrink-0 text-text-dim" />}
+          <div className="min-w-0">
+            <div className="break-words text-xs font-medium text-text-main">{target.label}</div>
+            <div className="font-mono text-[10px] text-text-dim">{progress.label}</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 text-[10px] text-text-dim">
+          {progress.isDone && <span className="font-mono text-emerald-600">Cumplido</span>}
+          <button type="button" className="underline" aria-label={'Editar compromiso: ' + target.label}
+            onClick={() => setEditingCare({ ownerId: owner.id, itemId: item.id, metric, target: targetKey, goal: item.targetHours ?? item.targetCount ?? 1 })}>Editar</button>
+          <button type="button" aria-label={'Eliminar compromiso: ' + target.label}
+            onClick={() => onUpdateIntention(owner.id, {
+              items: owner.items.filter(candidate => candidate.id !== item.id),
+              linkedItems: owner.linkedItems?.filter(link => link.parentItemId !== item.id),
+              updatedAt: new Date().toISOString(),
+            })}><Trash2 className="size-3" /></button>
+        </div>
+      </div>
+      {draft && <form className="space-y-3 border-l border-border-line pl-3" onSubmit={event => {
+        event.preventDefault();
+        if (!valid) return;
+        onUpdateIntention(owner.id, {
+          items: owner.items.map(candidate => candidate.id !== item.id ? candidate : {
+            ...candidate, targetType: draft.metric,
+            careTarget: selected ? { kind: selected.kind, id: selected.id, label: selected.label } : target,
+            areaName: selected?.category ?? candidate.areaName,
+            targetHours: draft.metric === 'hours' ? draft.goal : undefined,
+            targetCount: draft.metric === 'executions' ? draft.goal : undefined,
+          }),
+          updatedAt: new Date().toISOString(),
+        });
+        setEditingCare(undefined);
+      }}>
+        {careSelector(draft.target, value => setEditingCare({ ...draft, target: value,
+          metric: draft.metric === 'completion' && !value.startsWith('care:') ? 'hours' : draft.metric }), target)}
+        {draft.target && renderCareMetric(draft.target.startsWith('care:'), draft.metric, draft.goal,
+          metric => setEditingCare({ ...draft, metric, goal: 1 }), goal => setEditingCare({ ...draft, goal }))}
+        <div className="flex gap-3 text-xs">
+          <button type="button" onClick={() => setEditingCare(undefined)}>Cancelar</button>
+          <button type="submit" className="font-semibold text-primary disabled:opacity-40" disabled={!valid}>Guardar cambios</button>
+        </div>
+      </form>}
+    </div>;
+  };
+
+  const customCarePeriods = intentions.filter(intention => intention.items.some(item => item.careTarget)
+    && !quarters.some(q => intention.scale === 'quarter' && intention.periodStart === q.start && intention.periodEnd === q.end));
 
   // Year intention
   const yearIntention = getIntention('year', yearStart, yearEnd);
@@ -652,7 +769,12 @@ export default function IntencionesPanelView({
               const isCurrentQ = q.key === currentQKey;
               const isExpanded = !!expandedQuarters[q.key];
               const qIntention = getIntention('quarter', q.start, q.end);
-              const items = qIntention?.items || [];
+              const commitments = [
+                ...(qIntention?.items ?? []).map(item => ({ owner: qIntention!, item })),
+                ...intentions.filter(owner => owner.id !== qIntention?.id && owner.scale === 'quarter'
+                  && owner.periodStart === q.start && owner.periodEnd === q.end)
+                  .flatMap(owner => owner.items.filter(item => item.careTarget).map(item => ({ owner, item }))),
+              ];
               const isSelectedForDedication = selectedPeriod.scale === 'quarter' && selectedPeriod.start === q.start;
 
               return (
@@ -735,7 +857,7 @@ export default function IntencionesPanelView({
                           <div className="flex items-center gap-2">
                             <Target className="w-3.5 h-3.5 text-text-main/70" />
                             <h4 className="text-xs font-sans font-medium text-text-main">
-                              Compromisos del cuarto ({items.length})
+                              Compromisos del cuarto ({commitments.length})
                             </h4>
                           </div>
                           <button
@@ -768,7 +890,7 @@ export default function IntencionesPanelView({
                             </div>
 
                             {/* 4 Tabs: Charcoal Underline style */}
-                            <div className="flex border-b border-border-line/30 gap-6">
+                            <div className="flex flex-wrap border-b border-border-line/30 gap-x-6 gap-y-2">
                               <button
                                 type="button"
                                 onClick={() => setCommitmentType('routine_habit')}
@@ -817,7 +939,18 @@ export default function IntencionesPanelView({
                               >
                                 <CheckSquare className="w-3.5 h-3.5 text-text-main/70" /> Hito / Proyecto
                               </button>
+                              {careOptions.length > 0 && <button type="button" aria-pressed={commitmentType === 'care'}
+                                className={cn('border-b-2 pb-2 text-xs', commitmentType === 'care' ? 'border-text-main' : 'border-transparent text-text-dim')}
+                                onClick={() => { setCommitmentType('care'); setCareTargetKey(''); setCareMetric('hours'); setCareGoal(1); }}>Espacios, activos y cuidados</button>}
                             </div>
+                            {commitmentType === 'care' && <div className="space-y-3">
+                              {careSelector(careTargetKey, value => {
+                                setCareTargetKey(value);
+                                if (careMetric === 'completion' && !value.startsWith('care:')) setCareMetric('hours');
+                              })}
+                              {careTargetKey && renderCareMetric(careTargetKey.startsWith('care:'), careMetric, careGoal,
+                                metric => { setCareMetric(metric); setCareGoal(1); }, setCareGoal)}
+                            </div>}
 
                             {/* Tab 1: Routine / Habit */}
                             {commitmentType === 'routine_habit' && (
@@ -1211,13 +1344,14 @@ export default function IntencionesPanelView({
                         )}
 
                         {/* List of Commitments (Open Rows) */}
-                        {items.length === 0 ? (
+                        {commitments.length === 0 ? (
                           <div className="py-3 text-xs font-sans text-text-dim italic">
                             No has definido compromisos para {q.key}.
                           </div>
                         ) : (
                           <div className="space-y-3 pt-1">
-                            {items.map(item => {
+                            {commitments.map(({ owner, item }) => {
+                              if (item.careTarget) return renderCareCommitment(owner, item);
                               const prog = calculateCommitmentProgress(item, q.start, q.end);
                               const taskObj = tasks.find(t => t.id === (item.taskId || item.projectId));
                               const title = item.careTarget?.label || item.counterName || taskObj?.text || item.areaName || 'Compromiso';
@@ -1425,23 +1559,23 @@ export default function IntencionesPanelView({
                                     </div>
 
                                     {/* Month Operational Breakdown of Quarter Commitments */}
-                                    {items.length > 0 && (
+                                    {commitments.length > 0 && (
                                       <div className="space-y-1.5 pt-1">
                                         <span className="text-[10px] font-mono text-text-dim">
                                           Avance de metas del cuarto en {m.name}
                                         </span>
                                         <div className="space-y-1">
-                                          {items.map(item => {
+                                          {commitments.map(({ owner, item }) => {
                                             const monthProg = calculateCommitmentProgress(item, m.start, m.end);
                                             const taskObj = tasks.find(t => t.id === (item.taskId || item.projectId));
                                             return (
-                                              <div key={item.id} className="flex justify-between items-center text-xs font-sans text-text-main py-0.5">
-                                                <span className="truncate pr-2">{taskObj?.text || item.areaName}</span>
+                                              <div key={owner.id + ':' + item.id} className="flex justify-between items-center text-xs font-sans text-text-main py-0.5">
+                                                <span className="truncate pr-2">{item.careTarget?.label || taskObj?.text || item.areaName}</span>
                                                 <span className="text-[10px] font-mono text-text-dim shrink-0">
                                                   {monthProg.isDone ? (
                                                     <span className="text-emerald-600 font-medium">Cumplido</span>
                                                   ) : (
-                                                    `${monthProg.current}% / ${monthProg.target}%`
+                                                    item.careTarget ? `${monthProg.current} / ${monthProg.target} ${monthProg.unit}` : `${monthProg.current}% / ${monthProg.target}%`
                                                   )}
                                                 </span>
                                               </div>
@@ -1463,6 +1597,13 @@ export default function IntencionesPanelView({
               );
             })}
           </div>
+          {customCarePeriods.length > 0 && <section className="space-y-4">
+            <h3 className="border-b border-border-line/20 pb-2 text-xs text-text-dim">Períodos personalizados</h3>
+            {customCarePeriods.map(owner => <div key={owner.id} className="space-y-2 pl-6">
+              <h4 className="font-mono text-xs text-text-main">{owner.periodStart} a {owner.periodEnd}</h4>
+              {owner.items.filter(item => item.careTarget).map(item => renderCareCommitment(owner, item))}
+            </div>)}
+          </section>}
         </div>
 
         {/* RIGHT COLUMN: Dedicated Sticky Dedication & Progress Mirror (Open) */}

@@ -319,6 +319,7 @@ export interface CareBlock {
   momentId?: string;
   durationMinutes: number;
   spaceId?: string;
+  careId?: string;
   createdAt: string;
   updatedAt?: string;
 }

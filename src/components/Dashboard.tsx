@@ -23,9 +23,6 @@ import {
 } from '../domain/occurrenceResults';
 
 import { getCareContext, isCarePaused, reconcileCarePauses } from '../domain/care';
-import CareIntentionForm from './CareIntentionForm';
-import CareHistoryForm from './CareHistoryForm';
-import CareBlockEditor from './CareBlockEditor';
 
 const HoyView = lazy(() => import('./HoyView'));
 const SintoniaView = lazy(() => import('./SintoniaView'));
@@ -50,12 +47,14 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
   const completionLocksRef = useRef(new Set<string>());
 
   const [careDetail, setCareDetail] = useState<string>();
+  const [highlightedCareId, setHighlightedCareId] = useState<string>();
   const [careNavigationRequest, setCareNavigationRequest] = useState(0);
   const [careHistoryTarget, setCareHistoryTarget] = useState<string>();
 
-  const chooseCare = (spaceId?: string, detail?: string) => {
+  const chooseCare = (spaceId?: string, detail?: string, careId?: string) => {
     setCareNavigationRequest(previous => previous + 1);
     setCareDetail(detail);
+    setHighlightedCareId(careId);
     setCareSpace(spaceId);
     setCurrentView('estrategia');
     setEstrategiaTab('espacios');
@@ -197,7 +196,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     const care = inventory.cares.find(item => item.id === id);
     if (!care) return;
     setShowOmnibar(false);
-    chooseCare(undefined, care.assetId ?? care.spaceId);
+    chooseCare(undefined, care.assetId ?? care.spaceId, id);
   }
 
   const handlePauseTimer = () => {
@@ -749,8 +748,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
                   careInventory={inventory}
                   onStartCare={handleStartCare}
                   onCompleteCare={handleCompleteCare}
-                  careBlocks={inventory.careBlocks}
-                  onChooseCare={chooseCare}
+                  onUpdateCare={updateCare}
                   config={config}
                   tasks={tasks}
                   history={history}
@@ -781,9 +779,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               {currentView === 'estrategia' && (
                 <EstrategiaView
                   espacios={{
-                    inventory, config, history, tasks, initialTarget: careSpace, initialDetail: careDetail,
+                    inventory, config, history, tasks, initialTarget: careSpace, initialDetail: careDetail, highlightedCareId,
                     navigationRequest: careNavigationRequest, activeCareId: activeTimer?.careContext ? activeTimer.taskId : undefined,
-                    onAgenda: () => handleNavigate('agenda'),
                     onTask: task => handleNavigate(task.parentId ? 'proyectos' : 'hoy', task.id),
                     onHistory: id => {
                       setCareHistoryTarget(id);
@@ -833,11 +830,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
                   onCareDetail={id => {
                     if (inventory.spaces.some(space => space.id === id) || inventory.assets.some(asset => asset.id === id)) chooseCare(undefined, id);
                   }}
-                  careBlocks={inventory.careBlocks}
-                  onChooseCare={chooseCare}
-                  careHistoryForm={<CareHistoryForm inventory={inventory} onAdd={addHistory} />}
-                  careIntentionForm={<CareIntentionForm inventory={inventory} config={config} onAdd={addIntention} onUpdate={updateIntention} history={history} tasks={tasks} intentions={intentions} />}
-                  careReservations={<CareBlockEditor inventory={inventory} config={config} onUpdate={updateInventory} onChoose={chooseCare} />}
+                  onOpenCare={handleOpenCare}
+                  careInventory={inventory}
                   config={config}
                   tasks={tasks}
                   history={history}

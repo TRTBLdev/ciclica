@@ -47,8 +47,5 @@ export function validateInventory(inventory: CareInventory): CareInventory {
       throw new Error('El intervalo o la ficha de un cuidado es inválido.');
     }
   }
-  if (inventory.careBlocks.some(block => block.spaceId && !spaces.has(block.spaceId))) {
-    throw new Error('Una reserva hace referencia a un espacio inválido.');
-  }
   return inventory;
 }

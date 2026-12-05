@@ -12,12 +12,12 @@ import { isTaskEffectivelyPaused } from '../domain/pause';
 import { getCommitmentLabelsForTask, getWeeklyCommitmentSummaries } from '../domain/commitmentProgress';
 import CommitmentProgressPanel from './CommitmentProgressPanel';
 
-import { CareBlockList } from './CareBlockEditor';
-import { blocksOnDate, resolveCareBlock } from '../domain/careBlocks';
+import type { CareInventory } from '../types';
+import { getScheduledCares } from '../domain/careSchedule';
 
 interface Props {
-  careBlocks?: import('../types').CareBlock[];
-  onChooseCare?: (id?: string) => void;
+  onOpenCare?: (careId: string) => void;
+  careInventory?: CareInventory;
   config: Config | null;
   tasks: AppTask[];
   history?: HistoryRecord[];
@@ -123,7 +123,7 @@ function getIsoWeekday(d: Date): number {
   return day === 0 ? 7 : day;
 }
 
-export default function AgendaView({ careBlocks = [], onChooseCare, config, tasks, history = [], intentions = [], progressSnapshots = [], onUpdateTask, onAddTask, onDeleteTask, openBacklogOnRequest, onBacklogOpened, onNavigate }: Props) {
+export default function AgendaView({ careInventory, onOpenCare, config, tasks, history = [], intentions = [], progressSnapshots = [], onUpdateTask, onAddTask, onDeleteTask, openBacklogOnRequest, onBacklogOpened, onNavigate }: Props) {
   // --- Navigation ---
   const [weekStart, setWeekStart] = useState(() => {
     const d = new Date();
@@ -299,14 +299,20 @@ export default function AgendaView({ careBlocks = [], onChooseCare, config, task
     return 0;
   };
 
-  const careInSlot = (date: Date, slot: number) => blocksOnDate(careBlocks, formatDateISO(date)).filter(block => {
-    const { time } = resolveCareBlock(block, config?.separators, formatDateISO(date));
-    return (time && timeSlots.length ? getSlotIdxForTime(time) : -1) === slot;
-  });
-  const renderCareRow = (slot: number) => onChooseCare && weekDays.some(day => careInSlot(day, slot).length > 0) && (
+  const scheduledCares = careInventory ? getScheduledCares(careInventory, history, config?.separators, Date.now()) : [];
+  const careInSlot = (date: Date, slot: number) => scheduledCares.filter(care =>
+    care.date === formatDateISO(date) && (care.time && timeSlots.length ? getSlotIdxForTime(care.time) : -1) === slot);
+  const renderCareRow = (slot: number) => weekDays.some(day => careInSlot(day, slot).length > 0) && (
     <div className="grid min-w-[700px] grid-cols-7 gap-2 md:min-w-0">
       {weekDays.map(day => <div key={formatDateISO(day)} className="min-w-0 border-l border-border-line/40 px-2">
-        <CareBlockList blocks={careInSlot(day, slot)} date={formatDateISO(day)} config={config} onChoose={onChooseCare} />
+        {careInSlot(day, slot).sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '')).map(({ care, time, trigger }) => (
+          <div key={care.id} className="mb-1.5 min-w-0 space-y-1 border-l border-accent/60 bg-base-dim/25 p-2 text-left">
+            <p className="font-mono text-[9px] text-text-dim">{time ?? trigger} · Cuidado</p>
+            {onOpenCare ? <button type="button" onClick={() => onOpenCare(care.id)}
+              aria-label={'Ver cuidado: ' + care.text} className="break-words text-left text-xs font-medium hover:text-primary focus-visible:outline-primary">{care.text}</button>
+              : <p className="break-words text-xs font-medium">{care.text}</p>}
+          </div>
+        ))}
       </div>)}
     </div>
   );
@@ -557,7 +563,7 @@ export default function AgendaView({ careBlocks = [], onChooseCare, config, task
   return (
     <div className="w-full flex flex-col text-left animate-in fade-in space-y-0">
       {/* Week Navigation Bar */}
-      <div className="flex items-center justify-between px-4 md:px-6 py-3 border-b border-border-line/30 bg-base">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 border-b border-border-line/30 bg-base">
         <div className="flex items-center gap-2">
           <button
             onClick={handlePrevWeek}
@@ -575,12 +581,14 @@ export default function AgendaView({ careBlocks = [], onChooseCare, config, task
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={handleToday}
           className="text-[10px] font-mono uppercase tracking-wider text-text-dim hover:text-text-main cursor-pointer bg-transparent border-0 outline-none transition-colors"
         >
           Semana Actual
         </button>
+        </div>
       </div>
 
       {/* Day Pills for Mobile */}

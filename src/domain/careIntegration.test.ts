@@ -1,19 +1,45 @@
 import { expect, it } from 'vitest';
 import { mergeInventory, validateInventory } from '../data/careInventory';
 import { emptyInventory, readInventory } from './care';
-import { blocksOnDate, resolveCareBlock } from './careBlocks';
+import { getScheduledCares } from './careSchedule';
 import { writeLocalBatch, recoverLocalWrite } from '../data/storage';
 import { calculateItemProgress } from './intentionProgress';
-import type { CareBlock, HistoryRecord, Intention } from '../types';
+import type { CareItem, HistoryRecord, Intention, Separator } from '../types';
 
-it('resolves weekly reservations on Wednesdays and only uses moments applicable that day', () => {
-  const block: CareBlock = { id: 'b', userId: 'u', name: 'Cocina', durationMinutes: 30,
-    date: '2026-12-02', weekly: true, momentId: 'evening', createdAt: '2026-12-01' };
-  const moments = [{ id: 'evening', hora: '17:00', text: 'Tarde', detalle: '', color: 'teal', weekdays: [3] }];
-  expect(blocksOnDate([block], '2026-12-09')).toEqual([block]);
-  expect(blocksOnDate([block], '2026-12-10')).toEqual([]);
-  expect(resolveCareBlock(block, moments, '2026-12-09')).toEqual({ momentId: 'evening', time: '17:00' });
-  expect(resolveCareBlock(block, moments, '2026-12-10')).toEqual({ momentId: undefined, time: undefined });
+it('places each scheduled care once, using its due date, weekday and registered time', () => {
+  const now = new Date(2026, 11, 7, 12).getTime();
+  const base: CareItem = {
+    id: 'base', userId: 'u', category: 'HOME', text: 'Cuidado', spaceId: 'room',
+    createdAt: new Date(2026, 11, 2, 12).toISOString(), intervalUnit: 'días', intervalValue: 1,
+  };
+  const moments: Separator[] = [
+    { id: 'evening', hora: '17:00', text: 'Tarde', detalle: '', weekdays: [3] },
+    { id: 'trigger', hora: '08:00', text: 'Al despertar', detalle: '', kind: 'trigger', weekdays: [2] },
+  ];
+  const cares = [
+    { ...base, id: 'overdue', hora: '16:00' },
+    { ...base, id: 'future', hora: '14:00', intervalValue: 7 },
+    { ...base, id: 'paused', hora: '16:00', paused: true },
+    { ...base, id: 'unscheduled' },
+    { ...base, id: 'missing', momentId: 'unknown' },
+    { ...base, id: 'wednesday', momentId: 'evening' },
+    { ...base, id: 'trigger', momentId: 'trigger' },
+    { ...base, id: 'explicit', momentId: 'evening', hora: '11:00' },
+  ];
+  const scheduled = getScheduledCares({ ...emptyInventory(), cares }, [], moments, now);
+  expect(scheduled.map(({ care, date, time, trigger }) => [care.id, date, time ?? trigger])).toEqual([
+    ['overdue', '2026-12-07', '16:00'],
+    ['future', '2026-12-09', '14:00'],
+    ['wednesday', '2026-12-09', '17:00'],
+    ['trigger', '2026-12-08', 'Al despertar'],
+    ['explicit', '2026-12-07', '11:00'],
+  ]);
+});
+
+it('preserves legacy reservations in backups without validating their retired space references', () => {
+  const careBlocks = [{ id: 'legacy', userId: 'u', name: 'Reserva antigua', date: '2026-12-05',
+    spaceId: 'deleted', durationMinutes: 30, createdAt: '2026-01-01' }];
+  expect(validateInventory(readInventory({ careBlocks })).careBlocks).toEqual(careBlocks);
 });
 
 it('replays a vault write interrupted while persisting its collections', () => {

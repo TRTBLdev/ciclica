@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { AppTask, Config, HistoryRecord } from '../types';
+import React, { useId, useState, useMemo } from 'react';
+import { AppTask, CareInventory, Config, HistoryRecord } from '../types';
 import {
   CheckCircle2,
   Repeat,
@@ -35,6 +35,7 @@ import {
   HistorySection,
 } from '../domain/historyPresentation';
 import HistorySearchControls from './HistorySearchControls';
+import CareHistoryForm from './CareHistoryForm';
 
 const getNextPlannedDate = (plannedDateStr: string | undefined, freq: number, unit: string) => {
   const dateStr = plannedDateStr || new Date().toISOString();
@@ -61,6 +62,8 @@ const getNextPlannedDate = (plannedDateStr: string | undefined, freq: number, un
 
 interface Props {
   careHistoryTarget?: string;
+  clearCareHistoryTarget?: () => void;
+  careInventory?: CareInventory;
   onCareDetail?: (id: string) => void;
   config: Config | null;
   tasks: AppTask[];
@@ -82,7 +85,7 @@ const getInitialVisibleCounts = (): Record<HistorySection, number> => ({
 });
 
 export default function CompletadasView({
-  careHistoryTarget, onCareDetail,
+  careHistoryTarget, clearCareHistoryTarget, careInventory, onCareDetail,
   config,
   tasks,
   history,
@@ -105,6 +108,9 @@ export default function CompletadasView({
 
   // Retrospective states
   const [showAddForm, setShowAddForm] = useState(false);
+  const [registrationType, setRegistrationType] = useState<'task' | 'care'>('task');
+  const [savingSession, setSavingSession] = useState(false);
+  const registrationFormId = useId();
   const [retroTaskId, setRetroTaskId] = useState('');
   const [retroStart, setRetroStart] = useState('');
   const [retroEnd, setRetroEnd] = useState('');
@@ -237,10 +243,50 @@ export default function CompletadasView({
     setRetroDuration(duration);
     setRetroTaskId(task?.id || '');
     setRetroMarkCompleted(task ? !task.completed : true);
-    if (task) {
-      setRetroQuery(task.text);
-    }
+    setRetroQuery(task?.text ?? '');
+    setRegistrationType('task');
     setShowAddForm(true);
+  };
+
+  const finishRegistration = () => {
+    setShowAddForm(false);
+    showToast('Registro guardado en el historial', 'success');
+  };
+
+  const saveSession = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedTask || !onAddHistory || !retroStart || !retroEnd || savingSession) return;
+    const start = new Date(retroStart);
+    const end = new Date(retroEnd);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end
+      || !Number.isFinite(retroDuration) || retroDuration < 0) {
+      showToast('Revisa el inicio, el fin y la duración de la sesión', 'error');
+      return;
+    }
+    const startIso = start.toISOString();
+    const endIso = end.toISOString();
+    setSavingSession(true);
+    try {
+      if (retroMarkCompleted && !selectedTask.completed) {
+        await onToggleTask(selectedTask, retroDuration, startIso, endIso);
+      } else {
+        await onAddHistory({
+          userId: 'placeholder',
+          taskId: selectedTask.id,
+          date: endIso,
+          duration: retroDuration,
+          createdAt: new Date().toISOString(),
+          startTime: startIso,
+          endTime: endIso,
+          isCompletion: false,
+        });
+      }
+      finishRegistration();
+    } catch {
+      showToast('No se pudo guardar el registro. Inténtalo de nuevo.', 'error');
+    } finally {
+      setSavingSession(false);
+    }
   };
 
   const startEdit = (h: HistoryRecord) => {
@@ -317,7 +363,7 @@ export default function CompletadasView({
   };
 
   const handleDeleteLog = (h: HistoryRecord) => {
-    const task = taskById.get(h.taskId);
+    const task = h.careContext ? undefined : taskById.get(h.taskId);
     if (task) {
       if (h.isCompletion !== false) {
         const remainingCompletions = history.filter(r => r.id !== h.id && r.taskId === task.id && r.isCompletion);
@@ -391,7 +437,7 @@ export default function CompletadasView({
       <div className="flex flex-col text-left">
         {visibleList.map(h => {
           const carePlace = h.careContext?.assetId ?? h.careContext?.spaceIds[0];
-          const task = taskById.get(h.taskId);
+          const task = h.careContext ? undefined : taskById.get(h.taskId);
           const isEditing = editingId === h.id;
           const isExpanded = expandedIdSet.has(h.id);
 
@@ -405,10 +451,9 @@ export default function CompletadasView({
 
           const childTasks = task ? childrenByParentId.get(task.id) || [] : [];
           const isProjectClosure = task?.type === 'Proyecto' && h.isCompletion === true && (h.duration || 0) === 0;
-          const isPartialRecurringClosure = h.isCompletion === true
-            && (task?.type === 'Hábito' || task?.type === 'Rutina')
-            && h.completionPercent !== undefined
-            && h.completionPercent < 100;
+          const percent = h.careContext || task?.type === 'Hábito' || task?.type === 'Rutina' ? h.completionPercent : undefined;
+          const percentLabel = percent === undefined ? '' : ` · ${percent} %`;
+          const isPartialClosure = h.isCompletion === true && percent !== undefined && percent < 100;
           const hasChildren = !isProjectClosure && childTasks.length > 0;
 
           return (
@@ -512,13 +557,12 @@ export default function CompletadasView({
                   <>
                     <div className="flex-1 flex flex-col gap-2 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-text-main text-sm truncate max-w-[14rem] sm:max-w-[20rem]">
+                        <span className="min-w-0 break-words font-sans text-base font-normal text-text-main">
                           {h.careContext ? (h.taskSnapshotText || "Cuidado") : task?.text || (h.taskSnapshotText ? <span className="italic text-text-dim/80">{h.taskSnapshotText} <span className="text-[9px]">(Eliminado)</span></span> : <span className="italic text-text-dim/50">(Eliminado) {h.taskId.substring(0, 6)}</span>)}
-                          {h.careContext && <span className='block text-xs text-text-dim'>{h.careContext.label} · {h.isCompletion ? 'Ejecución completada' : 'Sesión guardada'}{h.isCompletion && h.completionPercent !== undefined && ' · ' + h.completionPercent + '% de pasos'}{carePlace && onCareDetail && <button className='ml-2 text-primary underline' onClick={event => { event.stopPropagation(); onCareDetail(carePlace); }}>Ver ficha</button>}</span>}
                         </span>
-                        {task?.type && (
+                        {(h.careContext || task?.type) && (
                           <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-border-line/40 text-text-dim bg-transparent">
-                            {task.type}
+                            {h.careContext ? 'Cuidado' : task?.type}
                           </span>
                         )}
                         {displayCategory && (
@@ -529,16 +573,16 @@ export default function CompletadasView({
                             Proyecto cerrado
                           </small>
                         ) : h.isCompletion === false ? (
-                          <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-border-line/30 text-text-dim bg-base-dim/40 rounded-full select-none" title="Esta sesión registra tiempo de progreso, pero el ítem no se marcó como completado en el planificador">
-                            ⏱️ Progreso
+                          <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-border-line/30 text-text-dim bg-base-dim/40 rounded-full select-none" title={h.careContext ? 'Sesión de cuidado sin cerrar la ejecución' : 'Esta sesión registra tiempo de progreso, pero el ítem no se marcó como completado en el planificador'}>
+                            ⏱️ Progreso{percentLabel}
                           </span>
-                        ) : isPartialRecurringClosure ? (
+                        ) : isPartialClosure ? (
                           <small className="select-none border border-[var(--color-primary)]/30 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-primary" title="La aparición se cerró conservando el avance actual">
-                            Cierre parcial · {h.completionPercent}%
+                            Cierre parcial{percentLabel}
                           </small>
                         ) : (
-                          <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-[var(--color-primary)]/30 text-primary bg-[var(--color-primary)]/10 rounded-full select-none" title="Esta sesión completó o reprogramó el ítem en el planificador">
-                            ✓ Completado
+                          <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 border border-[var(--color-primary)]/30 text-primary bg-[var(--color-primary)]/10 rounded-full select-none" title={h.careContext ? 'Ejecución de cuidado cerrada' : 'Esta sesión completó o reprogramó el ítem en el planificador'}>
+                            ✓ Completado{percentLabel}
                           </span>
                         )}
                       </div>
@@ -564,6 +608,11 @@ export default function CompletadasView({
                             })()}
                           </span>
                         )}
+                        {h.careContext && <>
+                          {carePlace && onCareDetail ? <button type="button" className="font-mono underline underline-offset-2"
+                            aria-label={'Ver ficha: ' + h.careContext.label} onClick={() => onCareDetail(carePlace)}>{h.careContext.label}</button>
+                            : <span className="font-mono">{h.careContext.label}</span>}
+                        </>}
                       </div>
                     </div>
 
@@ -592,7 +641,7 @@ export default function CompletadasView({
                       <button
                         onClick={() => {
                           const label = task ? `"${task.text}"` : 'este registro';
-                          if (window.confirm(`¿Estás segura de eliminar la sesión de ejecución de ${label}? (Esto marcará la tarea/hábito como incompleta)`)) {
+                          if (window.confirm(h.careContext ? '¿Eliminar este registro de cuidado del historial?' : `¿Estás segura de eliminar la sesión de ejecución de ${label}? (Esto marcará la tarea/hábito como incompleta)`)) {
                             handleDeleteLog(h);
                           }
                         }}
@@ -950,16 +999,34 @@ export default function CompletadasView({
         onOpenRegistration={() => openRetrospectiveForm()}
       />
 
+      {careHistoryTarget && clearCareHistoryTarget && <button type="button" className="self-start text-sm text-primary underline" onClick={clearCareHistoryTarget}>
+        Quitar filtro de ficha
+      </button>}
       <section className="flex flex-col gap-3 bg-transparent py-4 border-b border-border-line/30">
         {showAddForm && (
           <section className="pt-4 border-t border-border-line/40 flex flex-col gap-4 animate-in slide-in-from-top-2 duration-200">
             <header className="flex items-center justify-between gap-3">
-              <strong className="text-[10px] font-mono uppercase tracking-widest text-primary">Registrar sesión retrospectiva</strong>
-              <button type="button" onClick={() => setShowAddForm(false)} className="text-[10px] font-mono uppercase tracking-wider text-text-dim hover:text-text-main bg-transparent border-0 cursor-pointer">Cancelar</button>
+              <h3 className="text-[10px] font-mono uppercase tracking-widest text-primary">Registrar sesión retrospectiva</h3>
+              <button type="button" disabled={savingSession} onClick={() => setShowAddForm(false)} className="text-[10px] font-mono uppercase tracking-wider text-text-dim hover:text-text-main bg-transparent border-0 cursor-pointer">Cancelar</button>
             </header>
+            {Boolean(careInventory?.cares.length) && <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
+              <legend className="sr-only">Tipo de registro</legend>
+              {(['task', 'care'] as const).map(type => <label key={type} className={cn(
+                'flex cursor-pointer items-center gap-2 rounded-full border border-border-line px-3 py-2 text-xs focus-within:outline-2 focus-within:outline-primary',
+                registrationType === type && 'bg-base-dim text-text-main'
+              )}>
+                <input type="radio" name={registrationFormId + '-type'} className="sr-only" checked={registrationType === type} disabled={savingSession}
+                  onChange={() => type === 'task' ? openRetrospectiveForm() : setRegistrationType('care')} />
+                {type === 'task' ? 'Tarea o hábito' : 'Cuidado'}
+              </label>)}
+            </fieldset>}
+            {registrationType === 'care' && careInventory && onAddHistory ? (
+              <CareHistoryForm formId={registrationFormId} inventory={careInventory} onAdd={onAddHistory} onSaved={finishRegistration} />
+            ) : (
+            <form id={registrationFormId} onSubmit={saveSession} className="flex min-w-0 flex-col gap-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
 
-              <fieldset className="relative flex flex-col gap-1 sm:col-span-1 md:col-span-2 lg:col-span-1 border-0 p-0 m-0">
+              <fieldset className="relative flex min-w-0 flex-col gap-1 sm:col-span-1 md:col-span-2 lg:col-span-1 border-0 p-0 m-0">
                 <legend className="text-[10px] font-mono text-text-dim uppercase mb-1.5">Elemento</legend>
                 {selectedTask ? (
                   <output className="grid grid-cols-[minmax(0,1fr)_auto] items-center border border-border-line rounded-full px-4 py-2 bg-base-dim text-xs min-h-[38px]">
@@ -1012,9 +1079,9 @@ export default function CompletadasView({
               {/* Start Date & Time */}
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-mono text-text-dim uppercase block mb-1.5">Hora de Inicio</label>
-                <input
+                <input aria-label="Hora de inicio"
                   type="datetime-local"
-                  className="w-full text-xs px-4 py-2 border border-border-line rounded-full bg-base text-text-main outline-none font-mono"
+                  className="min-w-0 w-full text-xs px-4 py-2 border border-border-line rounded-full bg-base text-text-main focus-visible:outline-primary font-mono"
                   value={retroStart}
                   onChange={e => {
                     const val = e.target.value;
@@ -1033,9 +1100,9 @@ export default function CompletadasView({
               {/* End Date & Time */}
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-mono text-text-dim uppercase block mb-1.5">Hora de Fin</label>
-                <input
+                <input aria-label="Hora de fin"
                   type="datetime-local"
-                  className="w-full text-xs px-4 py-2 border border-border-line rounded-full bg-base text-text-main outline-none font-mono"
+                  className="min-w-0 w-full text-xs px-4 py-2 border border-border-line rounded-full bg-base text-text-main focus-visible:outline-primary font-mono"
                   value={retroEnd}
                   onChange={e => {
                     const val = e.target.value;
@@ -1055,6 +1122,7 @@ export default function CompletadasView({
                   <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-text-dim">Duración Real Sesión:</span>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <input
+                      aria-label="Duración real en horas"
                       type="number"
                       min={0}
                       step="0.01"
@@ -1097,49 +1165,14 @@ export default function CompletadasView({
                 </label>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (!retroTaskId) return;
-                  if (!retroStart || !retroEnd) return;
-                  if (onAddHistory) {
-                    const startIso = new Date(retroStart).toISOString();
-                    const endIso = new Date(retroEnd).toISOString();
-                    if (retroMarkCompleted) {
-                      const t = taskById.get(retroTaskId);
-                      if (t) {
-                        onToggleTask(t, Number(retroDuration), startIso, endIso);
-                      }
-                    } else {
-                      onAddHistory({
-                        userId: 'placeholder',
-                        taskId: retroTaskId,
-                        date: endIso,
-                        duration: Number(retroDuration),
-                        createdAt: new Date().toISOString(),
-                        startTime: startIso,
-                        endTime: endIso,
-                        isCompletion: false
-                      });
-                    }
-
-                    showToast("Sesión retrospectiva registrada con éxito", "success");
-
-                    // Reset
-                    setRetroTaskId('');
-                    setRetroStart('');
-                    setRetroEnd('');
-                    setRetroDuration(0);
-                    setRetroQuery('');
-                    setShowAddForm(false);
-                  }
-                }}
-                disabled={!retroTaskId || !retroStart || !retroEnd}
-                className="text-xs font-mono font-bold uppercase tracking-wider text-primary hover:underline cursor-pointer bg-transparent border-0 outline-none disabled:opacity-40"
-              >
-                + Guardar Sesión Log
-              </button>
             </div>
+            </form>
+            )}
+            <button type="submit" form={registrationFormId}
+              disabled={!onAddHistory || savingSession || (registrationType === 'task' && (!selectedTask || !retroStart || !retroEnd))}
+              className="self-end rounded px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider text-primary hover:bg-base-dim/40 focus-visible:outline-primary disabled:opacity-40">
+              Guardar registro
+            </button>
           </section>
         )}
       </section>

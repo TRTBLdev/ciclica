@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, Box, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, HeartHandshake, Folder, ListOrdered, Pencil, Plus, Repeat, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowLeft, Box, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Clock, HeartHandshake, Folder, ListOrdered, Pencil, Plus, Repeat, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { AppTask, Asset, CareItem, CareInventory, ChecklistItem, Config, HistoryRecord, PlaceSnapshot, RecurrenceUnit, Space } from '../types';
 import { careOwnerFields, duplicateCare, getCareContext, isCarePaused, orderCares, parseCareDate } from '../domain/care';
 import { formatDateOnly } from '../domain/recurrenceProgress';
@@ -14,6 +14,7 @@ interface Props {
   tasks: AppTask[];
   initialTarget?: string;
   initialDetail?: string;
+  highlightedCareId?: string;
   navigationRequest?: number;
   activeCareId?: string;
   inventory: CareInventory;
@@ -21,7 +22,6 @@ interface Props {
   history: HistoryRecord[];
   onUpdate: (next: CareInventory) => void;
   onHistory?: (id: string) => void;
-  onAgenda?: () => void;
   onTask?: (task: AppTask) => void;
   onLinkedTask: (text: string, category: string, targetId: string, isAsset: boolean, projectId?: string) => void;
   onPlay: (id: string, context: PlaceSnapshot, text: string) => void;
@@ -36,7 +36,7 @@ const caption = 'font-mono text-xs font-medium uppercase tracking-wider text-tex
 const formSection = 'space-y-3 border-t border-border-line/70 pt-4';
 const filterField = 'min-h-11 border-b-2 text-base focus:border-text-main sm:text-sm ' + focus;
 const button = 'inline-flex min-h-11 min-w-11 items-center gap-2 px-2 py-2 text-sm transition-colors hover:bg-base-dim focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
-const careAction = button + ' justify-center rounded-full';
+const careAction = 'grid h-6 w-7 shrink-0 place-items-center rounded hover:bg-base-dim/50 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
 const primary = button + ' bg-primary/15 font-medium text-text-main [&>svg]:text-primary';
 const addButton = 'inline-flex min-h-11 cursor-pointer items-center gap-2 border-0 bg-transparent px-2 py-2 text-left text-sm text-text-main decoration-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-primary';
 const primaryAddButton = addButton + ' font-medium';
@@ -47,7 +47,7 @@ function navigationButton(selected: boolean, edge: 'bottom' | 'left') {
 
 const editorTitles = { space: 'Nuevo espacio', asset: 'Añadir activo', care: 'Añadir cuidado', editCare: 'Editar cuidado', edit: 'Editar ficha', move: 'Mover ficha', moveCare: 'Mover cuidado', duplicateCare: 'Duplicar cuidado', task: 'Crear tarea vinculada' };
 
-export default function EspaciosView({ tasks, initialTarget, initialDetail, navigationRequest, activeCareId, inventory, config, history, onUpdate, onHistory, onAgenda, onTask, onCheck, onPlay, onLinkedTask }: Props) {
+export default function EspaciosView({ tasks, initialTarget, initialDetail, highlightedCareId, navigationRequest, activeCareId, inventory, config, history, onUpdate, onHistory, onTask, onCheck, onPlay, onLinkedTask }: Props) {
   const [bySpace, setBySpace] = useState(Boolean(initialDetail));
   const [detail, setDetail] = useState(initialDetail ?? '');
   const [filter, setFilter] = useState(initialTarget ?? '');
@@ -103,10 +103,10 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
     return [...ids];
   }
 
-  function location(place: Space | Asset) {
+  function location(place: Space | Asset, includeArea = true) {
     const ids = 'kind' in place ? path(place.spaceId) : path(place.id);
     const names = ids.reverse().map(id => inventory.spaces.find(space => space.id === id)?.name);
-    return [place.category, ...names, ...('kind' in place ? [place.name] : [])].filter(Boolean).join(' › ');
+    return [includeArea && place.category, ...names, ...('kind' in place ? [place.name] : [])].filter(Boolean).join(' › ');
   }
 
   function open(next?: Editor) {
@@ -213,7 +213,6 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
     ...inventory.spaces.filter(space => space.parentSpaceId === detail).map(space => ({ name: space.name, id: space.id })),
     ...inventory.assets.filter(asset => asset.spaceId === detail).map(asset => ({ name: asset.name, id: asset.id })),
     ...inventory.cares.filter(care => care.spaceId === detail || care.assetId === detail).map(care => ({ name: care.text, id: '', open: () => open({ action: 'moveCare', area: care.category, care, place: selected }) })),
-    ...inventory.careBlocks.filter(block => block.spaceId === detail).map(block => ({ name: 'Reserva: ' + block.name, id: '', open: onAgenda })),
     ...tasks.filter(task => !task.completed && (task.linkedSpaceId === detail || task.linkedAssetId === detail)).map(task => ({ name: 'Tarea: ' + task.text, id: '', open: onTask ? () => onTask(task) : undefined })),
     ...(selected.logs.length || relatedHistory.length ? [{ name: 'Registros de bitácora o historial', id: '' }] : []),
   ] : [];
@@ -254,7 +253,7 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
         && (!duration || (minutes !== undefined && (duration === 'short' ? minutes <= 15 : duration === 'medium' ? minutes > 15 && minutes <= 30 : minutes > 30)));
     });
     if (!visible.length) return <p className="py-4 text-sm text-text-dim">No hay cuidados en esta vista.</p>;
-    return <ul className="divide-y divide-border-line">{visible.map(({ care, daysSinceLastExecution, minutes, state }) => {
+    return <ul className="m-0 list-none space-y-2 p-0">{visible.map(({ care, daysSinceLastExecution, minutes, state }) => {
       const owner = places.find(item => item.id === (care.assetId ?? care.spaceId));
       const paused = isCarePaused(care, inventory);
       const context = getCareContext(care, inventory);
@@ -266,31 +265,20 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
         ...inventory, cares: inventory.cares.map(item => item.id === care.id
           ? { ...item, ...changes, updatedAt: new Date().toISOString() } : item),
       });
-      return <li key={care.id} className="py-3">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><HeartHandshake size={17} className="shrink-0 text-accent" aria-hidden="true" /><p className="min-w-0 break-words font-medium">{care.text}</p></div>
-          <p className="text-sm text-text-dim">{!inDetail && owner ? location(owner) + ' · ' : ''}Cada {care.intervalValue} {care.intervalUnit}{minutes === undefined ? '' : ' · ' + Math.round(minutes) + ' min'}</p>
-          <span className="text-sm text-text-main"><span aria-hidden="true" className={'mr-1.5 inline-block size-1.5 rounded-full ' + (paused ? 'bg-text-dim' : state === 'Fresco' ? 'bg-teal-600' : state === 'Próximo' ? 'bg-amber-500' : 'bg-violet-500')} />{paused ? 'En pausa' : state}{daysSinceLastExecution === undefined ? ' · Sin primera ejecución' : daysSinceLastExecution === 0 ? ' · Hoy' : ' · Hace ' + daysSinceLastExecution + 'd'}</span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={careAction} disabled={paused}
-            aria-label={'Iniciar timer de ' + care.text} title="Iniciar timer"
-            onClick={() => onPlay(care.id, context, care.text)}>
-            <TrackerIcon className="size-4 text-[#b45f06] [.theme-kyoto-dusk_&]:text-amber-400" />
-          </button>
-          <button type="button" className={careAction} disabled={paused}
-            aria-label={'Completar ' + care.text} title="Completar"
-            onClick={() => { onCheck(care.id, context, care.text); setNow(Date.now()); }}>
-            <CheckCircle2 aria-hidden="true" className="size-4 text-emerald-600 [.theme-kyoto-dusk_&]:text-emerald-400" />
-          </button>
-          {canExpand && <button type="button" className={careAction}
+      return <li key={care.id} ref={highlightedCareId === care.id ? element => element?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+        className={'grid grid-cols-[1.25rem_minmax(0,1fr)_1.5rem] items-start gap-x-3 p-4 md:gap-x-4' + (highlightedCareId === care.id ? ' bg-accent/10 ring-1 ring-inset ring-accent/60' : '')}>
+        <span className="mt-1 grid size-5 place-items-center text-accent">
+          <HeartHandshake size={16} aria-hidden="true" />
+        </span>
+        <p className="break-words text-base font-normal text-text-main">{care.text}</p>
+        <div className="row-span-2 flex flex-col items-center gap-1.5">
+          {canExpand && <button type="button" className={careAction + ' text-[#a2b29f] hover:text-text-main'}
             aria-label={(expanded ? 'Ocultar detalles de ' : 'Mostrar detalles de ') + care.text}
             aria-expanded={expanded} onClick={() => setExpandedCares(previous => expanded
               ? previous.filter(id => id !== care.id) : [...previous, care.id])}>
-            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>}
-          <CareActions label={'Más acciones de ' + care.text} className={careAction}>{close => <>
+          <CareActions label={'Más acciones de ' + care.text} className={careAction + ' text-[#a2b29f] hover:text-text-main [&>svg]:size-3.5 [&>svg]:rotate-90'}>{close => <>
             <button className={button} onClick={() => { close(); open({ action: 'editCare', area: care.category, place: owner, care }); }}>Editar cuidado</button>
             <button className={button} disabled={!places.some(place => place.id !== owner?.id)}
               onClick={() => { close(); open({ action: 'moveCare', area: care.category, place: owner, care }); }}>Mover cuidado</button>
@@ -301,8 +289,30 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
             <button className={button + ' text-red-600 [.theme-kyoto-dusk_&]:text-red-400'}
               onClick={() => { close(); setRemoveCare(care.id); }}>Eliminar cuidado</button>
           </>}</CareActions>
-        </div></div>
-        {expanded && canExpand && <div className="mt-2 space-y-1 pl-6">
+        </div>
+        <div className="col-start-2 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] leading-5 text-text-dim">
+          <CategoryBadge area={care.category} config={config} />
+          {!inDetail && owner && <span className="min-w-0 break-words">{location(owner, owner.category !== care.category)}</span>}
+          <span>Cada {care.intervalValue} {care.intervalUnit}</span>
+          {minutes !== undefined && <span>{Math.round(minutes)} min</span>}
+          <span>
+            <span aria-hidden="true" className={'mr-1.5 inline-block size-1.5 rounded-full ' + (paused ? 'bg-text-dim' : state === 'Fresco' ? 'bg-teal-600' : state === 'Próximo' ? 'bg-amber-500' : 'bg-violet-500')} />
+            {paused ? 'En pausa' : state}{daysSinceLastExecution === undefined ? ' · Sin primera ejecución' : daysSinceLastExecution === 0 ? ' · Hoy' : ' · Hace ' + daysSinceLastExecution + 'd'}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center">
+            <button type="button" className={careAction} disabled={paused}
+              aria-label={'Iniciar timer de ' + care.text} title="Iniciar timer"
+              onClick={() => onPlay(care.id, context, care.text)}>
+              <TrackerIcon className="size-3.5 text-[#b45f06] [.theme-kyoto-dusk_&]:text-amber-400" />
+            </button>
+            <button type="button" className={careAction + ' text-primary'} disabled={paused}
+              aria-label={'Completar ' + care.text} title="Completar"
+              onClick={() => { onCheck(care.id, context, care.text); setNow(Date.now()); }}>
+              <CheckCircle2 aria-hidden="true" size={14} />
+            </button>
+          </div>
+        </div>
+        {expanded && canExpand && <div className="col-span-2 col-start-2 mt-3 space-y-1">
           {care.notes && <p className="whitespace-pre-wrap break-words text-sm text-text-dim">{care.notes}</p>}
           {checklist.length > 0 && <ul>{checklist.map(step => <li key={step.id} className="flex items-center gap-2 text-sm">
             <CareStepCheck step={step} disabled={paused} onToggle={() => updateCare({
@@ -311,12 +321,12 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
             <span className={step.done ? 'text-text-dim line-through' : ''}>{step.text}</span>
           </li>)}</ul>}
         </div>}
-        {checklist.length > 0 && <div className="mt-2 space-y-1">
-          <p className="text-xs text-text-dim">{done} de {checklist.length} pasos</p>
+        {checklist.length > 0 && <div className="col-span-2 col-start-2 mt-2 space-y-1">
+          <p className="font-mono text-[10px] text-text-dim">{done} de {checklist.length} pasos</p>
           <progress aria-label={'Pasos de ' + care.text} max={checklist.length} value={done}
             className="block h-[3px] w-full appearance-none accent-emerald-600 [&::-webkit-progress-bar]:bg-border-line/60 [&::-webkit-progress-value]:bg-emerald-600 [&::-moz-progress-bar]:bg-emerald-600" />
         </div>}
-        {removeCare === care.id && <div className="mt-3 border-t border-border-line pt-2 text-sm">
+        {removeCare === care.id && <div className="col-span-2 col-start-2 mt-3 border-t border-border-line pt-2 text-sm">
           {activeCareId === care.id ? <p>Guarda o descarta el timer de {care.text} antes de eliminarlo.</p>
             : <><p>¿Eliminar {care.text}? Sus registros seguirán en Historial.</p>
               <button className={primary} onClick={() => {
@@ -388,7 +398,7 @@ export default function EspaciosView({ tasks, initialTarget, initialDetail, navi
           <label className={fieldLabel}><span className={caption}>Minutos estimados</span><input className={field} name="estimate" type="number" min="1" defaultValue={editor.care?.estimatedMinutes} /></label>
         </div>
       </section>
-      <section className={formSection + ' grid gap-3 sm:grid-cols-2'} aria-label="Programación en Hoy">
+      <section className={formSection + ' grid gap-3 sm:grid-cols-2'} aria-label="Programación del cuidado">
         <label className={fieldLabel}><span className={caption}>Hora (opcional)</span>
           <input className={field} name="hora" type="time" defaultValue={editor.care?.hora} />
         </label>
