@@ -31,9 +31,13 @@ it('creates a root space while another is open, then moves an existing child to 
       onUpdate={setInventory} onCheck={onCheck} onPlay={onPlay} onLinkedTask={vi.fn()} />;
   }
   const click = (label: string) => {
-    const target = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === label);
+    const target = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === label);
     expect(target, label).toBeTruthy();
     act(() => target!.click());
+  };
+  const action = (label: string, care: string) => {
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Más acciones de ' + care + '"]')!.click());
+    click(label);
   };
   const submit = () => act(() => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   try {
@@ -41,6 +45,8 @@ it('creates a root space while another is open, then moves an existing child to 
     expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Por Espacios');
     expect(host.querySelector('button[aria-current="true"]')?.classList.contains('border-l-2')).toBe(true);
     click('Por Prioridad');
+    expect(host.querySelector('[role="combobox"][aria-label="Área"]')).toBeNull();
+    click('Filtros');
     const areaFilter = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Área"]')!;
     act(() => areaFilter.click());
     const availableHome = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -51,7 +57,9 @@ it('creates a root space while another is open, then moves an existing child to 
     expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('HOME');
     click('Por Espacios');
     expect(host.querySelector('progress')?.value).toBe(0);
-    const step = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(host.querySelector('button[aria-label="Mover sillas"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Mostrar detalles de Barrer"]')!.click());
+    const step = host.querySelector<HTMLButtonElement>('button[aria-label="Mover sillas"]')!;
     act(() => step.click());
     expect(host.querySelector('progress')?.value).toBe(1);
     expect(latest!.cares[0].checklist?.[0].done).toBe(true);
@@ -64,15 +72,15 @@ it('creates a root space while another is open, then moves an existing child to 
     act(() => { timer.click(); complete.click(); });
     expect(onPlay).toHaveBeenCalledWith('sweep', expect.objectContaining({ spaceIds: ['house'] }), 'Barrer');
     expect(onCheck).toHaveBeenCalledWith('sweep', expect.objectContaining({ spaceIds: ['house'] }), 'Barrer');
-    click('Pausar');
+    action('Pausar', 'Barrer');
     expect(timer.disabled).toBe(true);
     expect(complete.disabled).toBe(true);
-    click('Reanudar');
-    click('Eliminar cuidado');
+    action('Reanudar', 'Barrer');
+    action('Eliminar cuidado', 'Barrer');
     click('Confirmar eliminación');
     expect(latest!.cares).toHaveLength(0);
-    const empty = [...host.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Áreas vacías (1)');
-    expect(empty?.open).toBe(false);
+    const empty = [...host.querySelectorAll('nav button')].find(button => button.textContent?.trim() === 'WORK');
+    expect(empty?.getAttribute('aria-expanded')).toBe('false');
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Desplegar Casa"]')!.click());
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Plegar Casa"]')!;
     act(() => toggle.click());
@@ -85,15 +93,15 @@ it('creates a root space while another is open, then moves an existing child to 
     host.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value = 'Aceite 3-en-1, no WD-40';
     submit();
     expect(latest!.cares[0]).toMatchObject({ lastExecutedAt: '2026-12-01', notes: 'Aceite 3-en-1, no WD-40' });
-    expect(host.querySelector('article')?.textContent).toContain('Aceite 3-en-1, no WD-40');
-    click('Editar cuidado');
+    expect(host.querySelector('article')?.textContent).not.toContain('Aceite 3-en-1, no WD-40');
+    action('Editar cuidado', 'Lubricar');
     host.querySelector<HTMLInputElement>('input[name="lastExecutedAt"]')!.value = '';
     host.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value = '';
     submit();
     expect(latest!.cares[0].lastExecutedAt).toBeUndefined();
     expect(latest!.cares[0].notes).toBeUndefined();
     const careId = latest!.cares[0].id;
-    click('Editar cuidado');
+    action('Editar cuidado', 'Lubricar');
     host.querySelector<HTMLInputElement>('input[name="name"]')!.value = 'Cambio descartado';
     click('Cancelar');
     expect(host.querySelector('form')).toBeNull();
@@ -114,11 +122,38 @@ it('creates a root space while another is open, then moves an existing child to 
     click('Eliminar');
     click('Confirmar eliminación de Cocina principal');
     expect(latest!.spaces.some(space => space.id === 'kitchen')).toBe(false);
-    act(() => empty!.querySelector('summary')!.click());
-    act(() => empty!.querySelector('button')!.click());
+    act(() => (empty as HTMLButtonElement).click());
+    const work = empty!.closest('section')!;
+    act(() => [...work.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Nuevo espacio')!.click());
     host.querySelector<HTMLInputElement>('input[name="name"]')!.value = 'Taller';
     submit();
-    expect(latest!.spaces.find(space => space.name === 'Taller')?.category).toBe('WORK');
+    const workshop = latest!.spaces.find(space => space.name === 'Taller')!;
+    expect(workshop.category).toBe('WORK');
+    click('Casa');
+    action('Editar cuidado', 'Lubricar');
+    host.querySelector<HTMLInputElement>('input[name="hora"]')!.value = '14:30';
+    host.querySelector<HTMLInputElement>('input[name="lastExecutedAt"]')!.value = '2026-12-01';
+    click('Añadir paso');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Paso 1"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Quitar polvo');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    submit();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Mostrar detalles de Lubricar"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Quitar polvo"]')!.click());
+    action('Duplicar cuidado', 'Lubricar');
+    host.querySelector<HTMLSelectElement>('select[name="parent"]')!.value = workshop.id;
+    submit();
+    const [originalCare, copy] = latest!.cares;
+    expect(originalCare.checklist?.[0].done).toBe(true);
+    expect(copy).toMatchObject({ category: 'WORK', spaceId: workshop.id, hora: '14:30', checklist: [{ text: 'Quitar polvo', done: false }] });
+    expect(copy.lastExecutedAt).toBeUndefined();
+    expect(copy.checklist?.[0].id).not.toBe(originalCare.checklist?.[0].id);
+    action('Mover cuidado', 'Lubricar');
+    host.querySelector<HTMLSelectElement>('select[name="parent"]')!.value = workshop.id;
+    submit();
+    expect(latest!.cares[0]).toMatchObject({ id: careId, category: 'WORK', spaceId: workshop.id, lastExecutedAt: '2026-12-01' });
   } finally {
     act(() => root.unmount());
     host.remove();

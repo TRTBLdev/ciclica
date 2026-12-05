@@ -294,6 +294,9 @@ export interface Asset extends PlaceEntity {
 }
 
 export interface CareItem extends PlaceEntity {
+  hora?: string;
+  momentId?: string;
+  quickTrack?: boolean;
   checklist?: ChecklistItem[];
   text: string;
   spaceId?: string;

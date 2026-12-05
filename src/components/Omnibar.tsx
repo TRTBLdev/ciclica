@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Play, Pause, Save, CheckCircle2, Circle, X, ChevronDown, Plus, Edit2, Search, ArrowLeft, Trash2, MoreVertical, Zap, Clock } from 'lucide-react';
+import { Play, Pause, Save, CheckCircle2, Circle, X, ChevronDown, Plus, Edit2, Search, ArrowLeft, Trash2, MoreVertical, Zap, Clock, HeartHandshake } from 'lucide-react';
 import { Reorder } from 'motion/react';
-import { AppTask, ChecklistItem, Config, HistoryRecord, TaskType } from '../types';
+import { AppTask, CareInventory, CareItem, ChecklistItem, Config, HistoryRecord, TaskType } from '../types';
 import { cn } from '../lib/utils';
 import CategoryBadge from './ui/CategoryBadge';
 import AllocationBadge from './ui/AllocationBadge';
@@ -9,7 +9,9 @@ import UniversalItemForm from './UniversalItemForm';
 import { getTypeIcon } from './TaskItem';
 import { canTrackTask } from '../domain/appearance';
 import LinkedText from './ui/LinkedText';
-import { getOmnibarSearchResults, getQuickTrackItems, getRecentTrackedTasks, getTrackableDescendants } from '../domain/omnibarSearch';
+import OmnibarCareEditor from './OmnibarCareEditor';
+import { isCarePaused } from '../domain/care';
+import { getOmnibarCares, getOmnibarSearchResults, getQuickTrackItems, getRecentTrackedTasks, getTrackableDescendants } from '../domain/omnibarSearch';
 import { isTaskEffectivelyPaused } from '../domain/pause';
 
 interface OmnibarProps {
@@ -19,9 +21,14 @@ interface OmnibarProps {
     sessionStart?: string;
     elapsedSeconds: number;
     careText?: string;
+    careContext?: import('../types').PlaceSnapshot;
     isRunning: boolean;
   } | null;
   tasks: AppTask[];
+  careInventory?: CareInventory;
+  onStartCare?: (id: string) => void;
+  onOpenCare?: (id: string) => void;
+  onUpdateCare?: (id: string, patch: Partial<Pick<CareItem, 'notes' | 'checklist' | 'quickTrack'>>) => void;
   history: HistoryRecord[];
   config: Config | null;
   onPause: () => void;
@@ -64,6 +71,7 @@ const GripIcon = () => (
 export default function Omnibar({
   activeTimer,
   tasks,
+  careInventory, onStartCare, onOpenCare, onUpdateCare,
   history,
   config,
   onPause,
@@ -88,17 +96,20 @@ export default function Omnibar({
   const [mode, setMode] = useState<OmnibarMode>('search');
   const mobilePanelRef = useRef<HTMLDivElement>(null);
   const isMobileCreate = isMobilePanel && mode === 'createTask';
+  const isCareTimer = Boolean(activeTimer?.careContext || activeTimer?.careText);
+  const fitVisualViewport = isMobileCreate || (isMobilePanel && isCareTimer);
 
   useLayoutEffect(() => {
     const panel = mobilePanelRef.current;
     const viewport = window.visualViewport;
-    if (!isMobileCreate || !panel || !viewport) return;
+    if (!fitVisualViewport || !panel || !viewport) return;
 
     const updatePanelBounds = () => {
       const layoutHeight = document.documentElement.clientHeight || window.innerHeight;
       const visibleBottom = viewport.offsetTop + viewport.height;
       // The bottom tabs and the obscured part of the layout viewport can overlap.
-      const bottom = Math.max(50, layoutHeight - visibleBottom);
+      const navHeight = document.querySelector('[data-mobile-nav]')?.getBoundingClientRect().height || 50;
+      const bottom = Math.max(navHeight, layoutHeight - visibleBottom);
       const spaceAboveBottom = layoutHeight - bottom - viewport.offsetTop;
       const maxHeight = Math.max(0, Math.min(viewport.height * 0.85, spaceAboveBottom));
       panel.style.bottom = `${bottom}px`;
@@ -116,7 +127,7 @@ export default function Omnibar({
       panel.style.removeProperty('bottom');
       panel.style.removeProperty('max-height');
     };
-  }, [isMobileCreate]);
+  }, [fitVisualViewport]);
   
   // Search state
   const [search, setSearch] = useState('');
@@ -186,6 +197,30 @@ export default function Omnibar({
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
   }, [mode]);
+
+  const matchingCares = useMemo(() => careInventory ? getOmnibarCares(careInventory, search) : [], [careInventory, search]);
+
+  function renderCareResult(care: CareItem) {
+    const paused = Boolean(careInventory && isCarePaused(care, careInventory));
+    const owner = care.assetId ? careInventory?.assets.find(asset => asset.id === care.assetId)
+      : careInventory?.spaces.find(space => space.id === care.spaceId);
+    return <div key={care.id} className="flex items-center gap-2 px-2 py-1 text-left">
+      <HeartHandshake size={15} className="shrink-0 text-accent" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <button type="button" className="block max-w-full truncate text-left text-xs font-medium text-text-main"
+          onClick={() => onOpenCare?.(care.id)}>{care.text}</button>
+        <span className="block truncate text-[10px] text-text-dim">{[owner?.name ?? care.category, paused && 'En pausa'].filter(Boolean).join(' · ')}</span>
+      </div>
+      {onUpdateCare && <button type="button" className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-base-dim"
+        aria-label={(care.quickTrack ? 'Quitar de acceso rápido ' : 'Fijar en acceso rápido ') + care.text}
+        aria-pressed={Boolean(care.quickTrack)} onClick={() => onUpdateCare(care.id, { quickTrack: !care.quickTrack })}>
+        <Zap size={14} className={care.quickTrack ? 'fill-current text-amber-500' : 'text-text-dim'} />
+      </button>}
+      {onStartCare && <button type="button" disabled={paused || Boolean(activeTimer)}
+        className="grid size-9 shrink-0 place-items-center rounded-full text-text-dim hover:bg-base-dim disabled:opacity-40"
+        aria-label={'Iniciar timer de ' + care.text} onClick={() => { onStartCare(care.id); setSearch(''); }}><Play size={15} /></button>}
+    </div>;
+  }
 
   const filteredTasks = useMemo(() => {
     return getOmnibarSearchResults(tasks, history, search);
@@ -343,8 +378,9 @@ export default function Omnibar({
   
   let activeTimerUI = null;
   if (activeTimer) {
-    const task = tasks.find(t => t.id === activeTimer.taskId);
-    const taskName = task?.text || activeTimer.careText || 'TAREA SIN NOMBRE';
+    const task = isCareTimer ? undefined : tasks.find(t => t.id === activeTimer.taskId);
+    const care = isCareTimer ? careInventory?.cares.find(item => item.id === activeTimer.taskId) : undefined;
+    const taskName = care?.text || task?.text || activeTimer.careText || 'TAREA SIN NOMBRE';
     let totalSeconds = activeTimer.elapsedSeconds;
     if (activeTimer.isRunning) {
       const elapsedMs = new Date().getTime() - new Date(activeTimer.startTime).getTime();
@@ -521,17 +557,18 @@ export default function Omnibar({
                   <Play className="w-4 h-4 text-text-dim hover:text-accent" /> 
                 </button>
               )}
-              <button onClick={() => onStop(false)} className="p-1.5 cursor-pointer bg-transparent outline-none transition-colors border-0 hover:bg-base-dim/40 rounded-full" title="Guardar sesión sin completar tarea">
+              <button onClick={() => onStop(false)} className="p-1.5 cursor-pointer bg-transparent outline-none transition-colors border-0 hover:bg-base-dim/40 rounded-full" title={isCareTimer ? "Guardar sesión sin completar cuidado" : "Guardar sesión sin completar tarea"}>
                 <Save className="w-4 h-4 text-text-dim hover:text-text-main" /> 
               </button>
-              <button onClick={() => onStop(true)} className="p-1.5 cursor-pointer bg-transparent outline-none transition-colors border-0 hover:bg-base-dim/40 rounded-full" title="Completar y finalizar tarea">
+              <button onClick={() => onStop(true)} className="p-1.5 cursor-pointer bg-transparent outline-none transition-colors border-0 hover:bg-base-dim/40 rounded-full" title={isCareTimer ? "Completar y finalizar cuidado" : "Completar y finalizar tarea"}>
                 <CheckCircle2 className="w-4 h-4 text-text-dim hover:text-accent" /> 
               </button>
             </div>
           </div>
         )}
 
-        <div className="flex flex-col gap-3 max-h-[42vh] overflow-y-auto no-scrollbar pr-1">
+        <div className={cn("flex flex-col gap-3 pr-1", !isCareTimer && "max-h-[42vh] overflow-y-auto no-scrollbar")}>
+        {care && onUpdateCare && <OmnibarCareEditor key={care.id} care={care} onUpdate={onUpdateCare} />}
         {/* Notes (Task/Habit specific) */}
         {hasNotes && task && (
           <div className="text-left flex flex-col gap-1 mt-1">
@@ -680,7 +717,9 @@ export default function Omnibar({
       "w-full bg-base flex flex-col relative",
       isMobileCreate
         ? "min-h-0 max-h-[inherit] overflow-y-auto overscroll-y-contain px-6 py-3"
-        : "h-full overflow-hidden p-6 md:p-8",
+        : isCareTimer
+          ? "min-h-0 max-h-[inherit] overflow-y-auto overscroll-y-contain p-6 md:p-8"
+          : "h-full overflow-hidden p-6 md:p-8",
     )}>
 
       {activeTimerUI}
@@ -696,13 +735,14 @@ export default function Omnibar({
         <div className="flex flex-col gap-2 animate-in fade-in">
           {search.trim().length === 0 && (
             <div className="flex flex-col gap-3 max-h-[38vh] overflow-y-auto pr-1 no-scrollbar mb-2">
-              {quickTrackItems.length > 0 && (
+              {(quickTrackItems.length > 0 || matchingCares.length > 0) && (
                 <section aria-label="Acceso rápido">
                   <h4 className="px-2.5 pb-1 flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-widest text-text-dim">
                     <Zap className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
                     <span>Acceso rápido</span>
                   </h4>
                   <ul className="m-0 list-none p-0 flex flex-col gap-1">
+                    {!search.trim() && matchingCares.map(renderCareResult)}
                     {quickTrackItems.map(item => {
                       const isProject = item.type === 'Proyecto';
                       const isExpanded = expandedSearchContainerId === item.id;
@@ -843,9 +883,9 @@ export default function Omnibar({
                 </section>
               )}
 
-              {quickTrackItems.length === 0 && recentTrackedItems.length === 0 && !activeTimer && (
+              {quickTrackItems.length === 0 && matchingCares.length === 0 && recentTrackedItems.length === 0 && !activeTimer && (
                 <p className="px-2.5 py-1 text-[10px] text-text-dim">
-                  Fija tareas, hábitos o proyectos con <Zap className="inline w-3 h-3 text-amber-500 mx-0.5 align-text-bottom" aria-hidden="true" /> desde su menú para iniciarlos en 1 toque.
+                  Fija cuidados, tareas, hábitos o proyectos con <Zap className="inline w-3 h-3 text-amber-500 mx-0.5 align-text-bottom" aria-hidden="true" /> desde su menú para iniciarlos en 1 toque.
                 </p>
               )}
             </div>
@@ -853,7 +893,8 @@ export default function Omnibar({
           
           {search.length > 0 && (
             <div className="flex flex-col gap-1 flex-1 overflow-y-auto pr-2 no-scrollbar mb-4 mt-2">
-              {filteredTasks.length === 0 ? (
+              {matchingCares.map(renderCareResult)}
+              {filteredTasks.length === 0 && matchingCares.length === 0 ? (
                 <div className="text-[10px] text-text-dim font-mono text-center uppercase py-4">Sin resultados</div>
               ) : (
                 filteredTasks.map(t => {
@@ -972,6 +1013,8 @@ export default function Omnibar({
                   if (exactMatch) {
                      handleItemClick(exactMatch);
                   } else {
+                     const exactCare = careInventory?.cares.find(care => care.text.toLocaleLowerCase('es-ES') === normalizedSearch);
+                     if (exactCare) { onOpenCare?.(exactCare.id); return; }
                      onAddTask({
                        userId: 'local_user',
                        text: search.trim(),
@@ -1072,8 +1115,8 @@ export default function Omnibar({
     <div
       ref={mobilePanelRef}
       className={cn(
-        "sm:hidden fixed bottom-[50px] left-0 right-0 max-h-[85vh] bg-base shadow-[0_-10px_40px_rgba(0,0,0,0.1)] z-50 overflow-hidden animate-in slide-in-from-bottom duration-300",
-        isMobileCreate && "flex flex-col supports-[height:100dvh]:max-h-[min(85dvh,calc(100dvh_-_50px))]",
+        "sm:hidden fixed bottom-[var(--mobile-nav-height,50px)] left-0 right-0 max-h-[min(85dvh,calc(100dvh_-_var(--mobile-nav-height,50px)))] bg-base shadow-[0_-10px_40px_rgba(0,0,0,0.1)] z-50 overflow-hidden animate-in slide-in-from-bottom duration-300",
+        fitVisualViewport && "flex flex-col",
       )}
     >
       {content}

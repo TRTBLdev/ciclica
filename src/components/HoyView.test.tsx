@@ -1,8 +1,12 @@
-import React from 'react';
+// @vitest-environment happy-dom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
+import { URL as FileURL } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import HoyView from './HoyView';
+import { createDefaultConfig } from '../data/defaults';
 import { AppTask, Config, HistoryRecord } from '../types';
 import { formatDateOnly } from '../domain/recurrenceProgress';
 
@@ -176,9 +180,81 @@ describe('HoyView', () => {
 
 describe('PWA metadata', () => {
   it('mantiene las capacidades web estándar y de Apple', () => {
-    const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+    const html = readFileSync(new FileURL('../../index.html', import.meta.url), 'utf8');
 
     expect(html).toContain('<meta name="mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
   });
+});
+
+it('muestra en Hoy los cuidados que vencen hoy y usa el Momento válido o su hora', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 4, 9));
+  const base = { userId: 'u', category: 'HOME', createdAt: '2026-12-01' };
+  const care = { ...base, id: 'a', text: 'Ventilar la sala', spaceId: 'room',
+    intervalValue: 1, intervalUnit: 'días' as const,
+    lastExecutedAt: new Date(2026, 11, 3, 22).toISOString(), hora: '14:30' };
+  const config = { ...createDefaultConfig('u'), separators: [
+    { id: 'afternoon', text: 'Tarde habitual', detalle: '', hora: '13:00' },
+    { id: 'evening', text: 'Noche habitual', detalle: '', hora: '19:00' },
+    { id: 'weekend', text: 'Fin de semana', detalle: '', hora: '10:00', weekdays: [6, 7] },
+  ] };
+  const inventory = { spaces: [{ ...base, id: 'room', name: 'Casa', logs: [] },
+    { ...base, id: 'paused', name: 'Patio', paused: true, logs: [] }],
+    assets: [], careBlocks: [], cares: [
+      care,
+      { ...care, id: 'b', text: 'Revisar filtros', momentId: 'evening' },
+      { ...care, id: 'c', text: 'Solo fines de semana', momentId: 'weekend', hora: undefined },
+      { ...care, id: 'd', text: 'Sin programación', hora: undefined },
+      { ...care, id: 'e', text: 'Pausa heredada', spaceId: 'paused' },
+      { ...care, id: 'f', text: 'Pausa propia', paused: true },
+      { ...care, id: 'g', text: 'Vence mañana', lastExecutedAt: new Date(2026, 11, 4, 8).toISOString() },
+    ] };
+  const render = (separators = config.separators, cares = inventory.cares) => renderToStaticMarkup(
+    <HoyView config={{ ...config, separators }} tasks={[]} history={[]} progressSnapshots={[]}
+      careInventory={{ ...inventory, cares }} onToggleTask={vi.fn()} onAddEvent={vi.fn()} onDeleteTask={vi.fn()}
+      onUpdateTask={vi.fn()} onTogglePulseSafeDay={vi.fn()} onAddTask={vi.fn()} />
+  );
+  try {
+    const markup = render();
+    expect(markup).toMatch(/Tarde habitual[\s\S]*Ventilar la sala[\s\S]*14:30 · Vence hoy[\s\S]*Noche habitual/);
+    expect(markup).not.toMatch(/Solo fines de semana|Sin programación|Pausa heredada|Pausa propia|Vence mañana|Revisar filtros/);
+    expect(render(config.separators, [inventory.cares[1]])).toMatch(/Noche habitual[\s\S]*Revisar filtros/);
+    expect(render([], [care])).toMatch(/14:30[\s\S]*Ventilar la sala/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('retira de los pendientes un cuidado que termina después de que Hoy se montó', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 4, 9));
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const recordBase = { userId: 'u', category: 'HOME', createdAt: '2026-12-01' };
+  const care = { ...recordBase, id: 'care', text: 'Ventilar', spaceId: 'room', hora: '14:30',
+    intervalValue: 1, intervalUnit: 'días' as const };
+  const render = (history: HistoryRecord[]) => act(() => root.render(
+    <HoyView config={null} tasks={[]} history={history} progressSnapshots={[]}
+      careInventory={{ cares: [care], spaces: [{ ...recordBase, id: 'room', name: 'Sala', logs: [] }], assets: [], careBlocks: [] }}
+      onToggleTask={vi.fn()} onAddEvent={vi.fn()} onDeleteTask={vi.fn()} onUpdateTask={vi.fn()}
+      onTogglePulseSafeDay={vi.fn()} onAddTask={vi.fn()} onCompleteCare={vi.fn()} />
+  ));
+  try {
+    render([]);
+    expect(host.querySelector('[aria-label="Completar Ventilar"]')).toBeTruthy();
+    vi.setSystemTime(new Date(2026, 11, 4, 9, 0, 10));
+    const date = new Date().toISOString();
+    render([{ id: 'completion', userId: 'u', taskId: care.id, date, createdAt: date, isCompletion: true,
+      taskSnapshotText: care.text, careContext: { label: 'Sala', category: 'HOME', spaceIds: ['room'] } }]);
+    expect(host.querySelector('[aria-label="Completar Ventilar"]')).toBeNull();
+    expect(host.textContent).toContain('Ventilar');
+  } finally {
+    act(() => root.unmount());
+    environment.IS_REACT_ACT_ENVIRONMENT = previous;
+    vi.useRealTimers();
+  }
 });

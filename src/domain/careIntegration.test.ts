@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { mergeInventory, validateInventory } from '../data/careInventory';
+import { emptyInventory, readInventory } from './care';
 import { blocksOnDate, resolveCareBlock } from './careBlocks';
 import { writeLocalBatch, recoverLocalWrite } from '../data/storage';
 import { calculateItemProgress } from './intentionProgress';
@@ -44,4 +46,20 @@ it('counts one execution when overlapping intention items match the same histori
     linkedItems: [{ parentItemId: item.id, childItemId: id, childIntentionId: id }],
   }));
   expect(calculateItemProgress(item, [], history, '2026-12-01', '2026-12-31', intentions).counter?.current).toBe(1);
+});
+
+it('keeps pre-inventory and v1 vaults compatible and preserves optional fields and logs across JSON export', () => {
+  const decode = (value: unknown) => JSON.parse(JSON.stringify(value));
+  expect(validateInventory(readInventory(decode({ tasks: [], history: [] })))).toEqual(emptyInventory());
+  const base = { userId: 'u', category: 'HOME', createdAt: '2026-12-01' };
+  const logs = [{ id: 'log', date: base.createdAt, type: 'observacion' as const, text: 'Observación anterior' }];
+  const space = { ...base, id: 'room', name: 'Sala', logs };
+  const asset = { ...base, id: 'desk', name: 'Mesa', spaceId: 'room', kind: 'objeto' as const, status: 'activo' as const, logs };
+  const care = { ...base, id: 'care', text: 'Limpiar', assetId: asset.id, intervalValue: 1, intervalUnit: 'días' as const };
+  const v1 = { ...emptyInventory(), spaces: [space], assets: [asset], cares: [care] };
+  expect(validateInventory(readInventory(decode(v1)))).toEqual(v1);
+  const scheduled = { ...care, hora: '14:30', momentId: 'afternoon', quickTrack: true, updatedAt: '2026-12-04' };
+  const merged = validateInventory(mergeInventory(v1, decode({ cares: [scheduled] })));
+  expect(validateInventory(readInventory(decode(merged)))).toEqual({ ...v1, cares: [scheduled] });
+  expect(validateInventory(mergeInventory(merged, decode(v1)))).toEqual(merged);
 });

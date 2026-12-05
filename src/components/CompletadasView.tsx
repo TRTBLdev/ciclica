@@ -113,6 +113,7 @@ export default function CompletadasView({
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyScopeSelection, setHistoryScopeSelection] = useState<HistorySearchSuggestion | null>(null);
   const [retroQuery, setRetroQuery] = useState('');
+  const [showCares, setShowCares] = useState(true);
   const [showSimple, setShowSimple] = useState(true);
   const [showRecurring, setShowRecurring] = useState(true);
   const [showPulses, setShowPulses] = useState(true);
@@ -1145,8 +1146,20 @@ export default function CompletadasView({
 
       <section className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-4 gap-8 xl:gap-10">
         <section className="flex min-w-0 flex-col gap-4">
-          <h3 className="border-b border-border-line/40 pb-3 text-xs font-mono font-bold uppercase tracking-widest text-primary">Cuidados · {historyGroups.cares.length}</h3>
-          {renderHistoryList(historyGroups.cares, 'Sin cuidados registrados en este período.', false, 'cares')}
+          <h3>
+            <button type="button" aria-expanded={showCares} onClick={() => setShowCares(!showCares)}
+              className="group flex w-full cursor-pointer items-center justify-between border-b border-border-line/40 bg-transparent pb-3 text-left">
+              <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-widest text-primary">
+                Cuidados
+                <output className="border border-border-line/50 bg-base-dim px-2 py-0.5 font-mono text-[11px] font-normal text-text-dim">
+                  {historyGroups.cares.length.toString().padStart(2, '0')}
+                </output>
+              </span>
+              {showCares ? <ChevronUp className="size-3.5 text-text-dim group-hover:text-text-main" />
+                : <ChevronDown className="size-3.5 text-text-dim group-hover:text-text-main" />}
+            </button>
+          </h3>
+          {showCares && renderHistoryList(historyGroups.cares, 'Sin cuidados registrados en este período.', false, 'cares')}
         </section>
 
         {/* SIMPLE ITEMS (TASKS/EVENTS) */}

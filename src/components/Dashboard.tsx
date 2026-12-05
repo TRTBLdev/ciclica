@@ -22,7 +22,7 @@ import {
   isRoutineReadyToClose,
 } from '../domain/occurrenceResults';
 
-import { isCarePaused, reconcileCarePauses } from '../domain/care';
+import { getCareContext, isCarePaused, reconcileCarePauses } from '../domain/care';
 import CareIntentionForm from './CareIntentionForm';
 import CareHistoryForm from './CareHistoryForm';
 import CareBlockEditor from './CareBlockEditor';
@@ -50,9 +50,11 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
   const completionLocksRef = useRef(new Set<string>());
 
   const [careDetail, setCareDetail] = useState<string>();
+  const [careNavigationRequest, setCareNavigationRequest] = useState(0);
   const [careHistoryTarget, setCareHistoryTarget] = useState<string>();
 
   const chooseCare = (spaceId?: string, detail?: string) => {
+    setCareNavigationRequest(previous => previous + 1);
     setCareDetail(detail);
     setCareSpace(spaceId);
     setCurrentView('estrategia');
@@ -99,7 +101,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
     }
   };
 
-  const { inventory, updateInventory, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention } = useData(user.uid);
+  const { inventory, updateInventory, updateCare, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention } = useData(user.uid);
 
   useEffect(() => {
     if (config?.theme === 'kyoto-dusk') {
@@ -165,6 +167,38 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
       elapsedSeconds: 0
     });
   };
+
+  function handleStartCare(id: string) {
+    const care = inventory.cares.find(item => item.id === id);
+    if (!care || isCarePaused(care, inventory)) return;
+    setShowOmnibar(true);
+    const date = new Date().toISOString();
+    setActiveTimer(current => current ?? {
+      taskId: id, startTime: date, sessionStart: date, elapsedSeconds: 0, isRunning: true,
+      careContext: getCareContext(care, inventory), careText: care.text,
+    });
+  }
+
+  function handleCompleteCare(id: string) {
+    const care = inventory.cares.find(item => item.id === id);
+    if (!care || isCarePaused(care, inventory)) return;
+    if (activeTimer?.taskId === id && activeTimer.careContext) {
+      handleStopTimer(true);
+      return;
+    }
+    const date = new Date().toISOString();
+    completeCare({
+      userId: user.uid, taskId: id, date, createdAt: date, duration: 0, isCompletion: true,
+      careContext: getCareContext(care, inventory), taskSnapshotText: care.text,
+    });
+  }
+
+  function handleOpenCare(id: string) {
+    const care = inventory.cares.find(item => item.id === id);
+    if (!care) return;
+    setShowOmnibar(false);
+    chooseCare(undefined, care.assetId ?? care.spaceId);
+  }
 
   const handlePauseTimer = () => {
     if (!activeTimer) return;
@@ -511,7 +545,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
   return (
     <ToastProvider>
       <div className={cn(
-        "font-sans h-screen w-full flex overflow-hidden transition-all duration-500",
+        "font-sans h-screen supports-[height:100dvh]:h-dvh w-full flex overflow-hidden transition-all duration-500 [--mobile-nav-height:calc(50px+env(safe-area-inset-bottom))]",
         config?.theme === 'kyoto-dusk' ? "theme-kyoto-dusk bg-[#181512] text-[#f3eae1]" : "bg-[#fbf9f4] text-[#2d2d2d]"
       )}>
         {/* Navigation Sidebar */}
@@ -640,7 +674,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden relative">
           {showOmnibar && (
             <>
               {/* Desktop Panel */}
@@ -652,6 +686,10 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               >
                 <Omnibar
                   activeTimer={activeTimer}
+                  careInventory={inventory}
+                  onStartCare={handleStartCare}
+                  onOpenCare={handleOpenCare}
+                  onUpdateCare={updateCare}
                   tasks={tasks}
                   history={history}
                   config={config}
@@ -675,6 +713,10 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               <Omnibar
                 isMobilePanel
                 activeTimer={activeTimer}
+                careInventory={inventory}
+                onStartCare={handleStartCare}
+                onOpenCare={handleOpenCare}
+                onUpdateCare={updateCare}
                 tasks={tasks}
                 history={history}
                 config={config}
@@ -699,16 +741,14 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
           )}
 
           {/* Content */}
-          <div className={cn(
-            "flex-1 h-screen bg-base overflow-y-auto w-full",
-            activeTimer && !showOmnibar
-              ? "pb-[80px] sm:pb-0"
-              : "pb-[100px] sm:pb-0"
-          )}>
+          <div className="min-h-0 w-full flex-1 overflow-y-auto bg-base mb-[var(--mobile-nav-height)] pb-6 sm:mb-0 sm:pb-0">
             <Suspense fallback={<ViewLoader />}>
               {currentView === 'hoy' && (
                 <>
                 <HoyView
+                  careInventory={inventory}
+                  onStartCare={handleStartCare}
+                  onCompleteCare={handleCompleteCare}
                   careBlocks={inventory.careBlocks}
                   onChooseCare={chooseCare}
                   config={config}
@@ -741,7 +781,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
               {currentView === 'estrategia' && (
                 <EstrategiaView
                   espacios={{
-                    inventory, config, history, tasks, initialTarget: careSpace, initialDetail: careDetail, activeCareId: activeTimer?.careContext ? activeTimer.taskId : undefined,
+                    inventory, config, history, tasks, initialTarget: careSpace, initialDetail: careDetail,
+                    navigationRequest: careNavigationRequest, activeCareId: activeTimer?.careContext ? activeTimer.taskId : undefined,
                     onAgenda: () => handleNavigate('agenda'),
                     onTask: task => handleNavigate(task.parentId ? 'proyectos' : 'hoy', task.id),
                     onHistory: id => {
@@ -762,23 +803,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
                         linkedSpaceId: isAsset ? undefined : targetId,
                       });
                     },
-                    onPlay: (id, context, text) => {
-                      setShowOmnibar(true);
-                      const date = new Date().toISOString();
-                      setActiveTimer(current => current ?? {
-                        taskId: id, startTime: date, sessionStart: date, elapsedSeconds: 0, isRunning: true,
-                        careContext: context, careText: text,
-                      });
-                    },
-                    onCheck: (id, context, text) => {
-                      if (activeTimer?.taskId === id && activeTimer.careContext) {
-                        handleStopTimer(true);
-                        return;
-                      }
-                      const date = new Date().toISOString();
-                      completeCare({ userId: user.uid, taskId: id, date, createdAt: date,
-                        duration: 0, isCompletion: true, careContext: context, taskSnapshotText: text });
-                    },
+                    onPlay: handleStartCare,
+                    onCheck: handleCompleteCare,
                   }}
                   config={config}
                   tasks={tasks}
@@ -855,7 +881,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserSession; onSi
           </div>
 
           {/* Mobile Tabs fixed at the bottom */}
-          <div className="sm:hidden fixed bottom-0 left-0 right-0 h-[50px] flex bg-base border-t border-border-line overflow-x-auto no-scrollbar z-50 shadow-md">
+          <div data-mobile-nav className="sm:hidden fixed bottom-0 left-0 right-0 h-[var(--mobile-nav-height)] pb-[env(safe-area-inset-bottom)] flex bg-base border-t border-border-line overflow-x-auto no-scrollbar z-50 shadow-md">
             <NavButton
               isMobile
               active={showOmnibar}

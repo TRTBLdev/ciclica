@@ -1,6 +1,6 @@
 import { closeCareRecord, emptyInventory, readInventory } from '../domain/care';
 import { mergeInventory, validateInventory } from '../data/careInventory';
-import type { CareInventory } from '../types';
+import type { CareInventory, CareItem } from '../types';
 import { useState, useEffect } from 'react';
 import { createDefaultConfig, createDemoTasks } from '../data/defaults';
 import { getDataKeys, getLocal, setLocal, recoverLocalWrite, writeLocalBatch } from '../data/storage';
@@ -375,7 +375,8 @@ export function useData(userId: string) {
   };
 
   const completeCare = (record: Omit<HistoryRecord, 'id'>) => {
-    const next = closeCareRecord(inventory, { ...record, id: crypto.randomUUID(), userId: effectiveUserId });
+    const current = getLocal(getDataKeys(effectiveUserId).inventory, inventory);
+    const next = closeCareRecord(current, { ...record, id: crypto.randomUUID(), userId: effectiveUserId });
     const nextHistory = [...history, next.record];
     const keys = getDataKeys(effectiveUserId);
     writeLocalBatch(effectiveUserId, { [keys.inventory]: next.inventory, [keys.history]: nextHistory });
@@ -499,6 +500,16 @@ export function useData(userId: string) {
   const updateInventory = (next: CareInventory) => {
     localStorage.setItem(getDataKeys(effectiveUserId).inventory, JSON.stringify(validateInventory(next)));
     setInventory(next);
+  };
+
+  const updateCare = (id: string, patch: Partial<Pick<CareItem, 'notes' | 'checklist' | 'quickTrack'>>) => {
+    const current = getLocal(getDataKeys(effectiveUserId).inventory, inventory);
+    if (!current.cares.some(care => care.id === id)) return;
+    const updatedAt = new Date().toISOString();
+    updateInventory({
+      ...current,
+      cares: current.cares.map(care => care.id === id ? { ...care, ...patch, updatedAt } : care),
+    });
   };
 
   const importLocalData = (importedTasks: AppTask[], importedHistory: HistoryRecord[], importedConfig: Config, importedIntentions?: Intention[], importedSnapshots?: ProgressSnapshot[], importedInventory?: Record<string, unknown>) => {
@@ -652,5 +663,5 @@ export function useData(userId: string) {
     });
   };
 
-  return { inventory, updateInventory, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention };
+  return { inventory, updateInventory, updateCare, completeCare, config, tasks, history, progressSnapshots, intentions, loading, addTask, duplicateTask, pauseTask, resumeTask, updateTask, updateTasks, addHistory, addHistoryRecords, addProgressSnapshots, deleteTask, updateConfig, updateHistory, deleteHistory, importLocalData, mergeLocalData, clearPartialData, addIntention, updateIntention, deleteIntention };
 }

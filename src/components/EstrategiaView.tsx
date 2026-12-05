@@ -58,7 +58,7 @@ export default function EstrategiaView({
     if (requestedTab && !focusTaskId) {
       setActiveTab(requestedTab);
     }
-  }, [requestedTab, focusTaskId]);
+  }, [requestedTab, focusTaskId, espacios?.navigationRequest]);
 
   useEffect(() => {
     if (focusTaskId) {
@@ -86,9 +86,9 @@ export default function EstrategiaView({
   }, [focusTaskId, tasks, config]);
 
   return (
-    <div className="animate-in fade-in flex flex-col h-full bg-base text-left">
+    <div className={cn("animate-in fade-in flex flex-col bg-base text-left", activeTab === 'espacios' ? "min-h-full" : "h-full")}>
       {/* Upper Navigation Tabs Bar */}
-      <div className="p-6 md:p-10 relative">
+      <div className="shrink-0 p-6 md:p-10 relative">
         <div className="absolute bottom-0 left-6 right-6 h-[1px] bg-[var(--color-border-line)]" />
 
         <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-2 mb-6">

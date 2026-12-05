@@ -272,3 +272,67 @@ describe('Omnibar createTask móvil', () => {
     expect(onAddTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Comprar maceta', type: 'Tarea', duracion: 0.5 }));
   });
 });
+
+it('permite buscar y fijar cuidados e inicia su timer desde el acceso rápido', () => {
+  const care = { id: 'sink', userId: 'u', category: 'HOME', text: 'Limpiar fregadero', createdAt: '2026-12-01',
+    spaceId: 'kitchen', intervalValue: 1, intervalUnit: 'días' as const, quickTrack: true };
+  const inventory = { cares: [care, { ...care, id: 'dust', text: 'Quitar polvo', quickTrack: false }],
+    spaces: [{ id: 'kitchen', userId: 'u', category: 'HOME', name: 'Cocina', createdAt: '2026-12-01', logs: [] }],
+    assets: [], careBlocks: [] };
+  const onStartCare = vi.fn();
+  const onUpdateCare = vi.fn();
+  const onAddTask = vi.fn();
+  const onOpenCare = vi.fn();
+  const container = mountOmnibar({ careInventory: inventory, onStartCare, onUpdateCare, onAddTask, onOpenCare });
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Iniciar timer de Limpiar fregadero"]')!.click());
+  expect(onStartCare).toHaveBeenCalledWith('sink');
+  const input = typeSearch(container, 'Quitar polvo');
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Fijar en acceso rápido Quitar polvo"]')!.click());
+  expect(onUpdateCare).toHaveBeenCalledWith('dust', { quickTrack: true });
+  act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(onOpenCare).toHaveBeenCalledWith('dust');
+  expect(onAddTask).not.toHaveBeenCalled();
+});
+
+it('marca los pasos y guarda nota, texto, orden, altas y bajas desde el timer de un cuidado', () => {
+  const checklist = [{ id: 'a', text: 'Preparar', done: false }, { id: 'b', text: 'Limpiar', done: true }, { id: 'c', text: 'Quitar', done: false }];
+  const care = { id: 'sink', userId: 'u', category: 'HOME', text: 'Limpiar fregadero', createdAt: '2026-12-01',
+    spaceId: 'kitchen', intervalValue: 1, intervalUnit: 'días' as const, notes: 'Usar paño', checklist };
+  const onUpdateCare = vi.fn();
+  const onUpdateTask = vi.fn();
+  const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 800);
+  const container = mountOmnibar({
+    isMobilePanel: true,
+    careInventory: { cares: [care], assets: [], spaces: [], careBlocks: [] }, onUpdateCare, onUpdateTask,
+    activeTimer: { taskId: care.id, careText: care.text, startTime: new Date().toISOString(), elapsedSeconds: 0, isRunning: false },
+  });
+  const click = (label: string) => act(() => [...container.querySelectorAll('button')].find(button =>
+    button.getAttribute('aria-label') === label || button.textContent?.trim() === label)!.click());
+  const type = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('Usar paño');
+  click('Preparar');
+  expect(onUpdateCare).toHaveBeenCalledWith('sink', { checklist: [{ ...checklist[0], done: true }, ...checklist.slice(1)] });
+  click('Editar nota y pasos');
+  viewport.height = 380;
+  viewport.dispatchEvent(new Event('resize'));
+  expect((container.firstElementChild as HTMLElement).style.bottom).toBe('420px');
+  expect((container.firstElementChild as HTMLElement).style.maxHeight).toBe('323px');
+  type(container.querySelector('textarea')!, 'Usar agua');
+  act(() => container.querySelector('[aria-label="Reordenar paso 2"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+  type(container.querySelector<HTMLInputElement>('[aria-label="Paso 1"]')!, 'Fregar');
+  click('Quitar paso 3');
+  click('Añadir paso');
+  type(container.querySelector<HTMLInputElement>('[aria-label="Paso 3"]')!, 'Secar');
+  click('Guardar nota y pasos');
+  expect(onUpdateCare).toHaveBeenLastCalledWith('sink', { notes: 'Usar agua', checklist: [
+    { id: 'b', text: 'Fregar', done: true }, checklist[0],
+    { id: expect.any(String), text: 'Secar', done: false },
+  ] });
+  expect(onUpdateTask).not.toHaveBeenCalled();
+});

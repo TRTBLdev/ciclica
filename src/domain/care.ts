@@ -1,4 +1,4 @@
-import type { CareInventory, CareItem, HistoryRecord } from '../types';
+import type { Asset, CareInventory, CareItem, HistoryRecord, Space } from '../types';
 import { formatDateOnly, parseDateOnly } from './recurrenceProgress';
 
 export function emptyInventory(): CareInventory {
@@ -60,8 +60,10 @@ export function careMetrics(care: CareItem, history: HistoryRecord[], now: numbe
     end = Math.max(end, span.end);
   }
   const days = care.intervalUnit === 'semanas' ? 7 : care.intervalUnit === 'meses' ? 30 : 1;
-  const ratio = Math.max(0, now - start - pausedTime) / (care.intervalValue * days * 86_400_000);
+  const interval = care.intervalValue * days * 86_400_000;
+  const ratio = Math.max(0, now - start - pausedTime) / interval;
   return {
+    dueAt: start + pausedTime + interval,
     ratio,
     state: ratio < 0.75 ? 'Fresco' : ratio <= 1 ? 'Próximo' : 'Necesita atención',
     lastExecutedAt,
@@ -71,6 +73,35 @@ export function careMetrics(care: CareItem, history: HistoryRecord[], now: numbe
       ? executions.reduce((sum, value) => sum + value, 0) * 60 / executions.length
       : care.estimatedMinutes,
   };
+}
+
+export function careOwnerFields(owner: Space | Asset) {
+  return {
+    category: owner.category,
+    assetId: 'kind' in owner ? owner.id : undefined,
+    spaceId: 'kind' in owner ? undefined : owner.id,
+  };
+}
+
+export function duplicateCare(care: CareItem, owner: Space | Asset, date: string): CareItem {
+  return {
+    ...care, ...careOwnerFields(owner), id: crypto.randomUUID(), createdAt: date,
+    updatedAt: undefined, lastExecutedAt: undefined, paused: undefined,
+    pauseIntervals: undefined, quickTrack: undefined,
+    checklist: care.checklist?.map(step => ({ ...step, id: crypto.randomUUID(), done: false })),
+  };
+}
+
+export function getCareContext(care: CareItem, inventory: CareInventory) {
+  const asset = inventory.assets.find(item => item.id === care.assetId);
+  const owner = asset ?? inventory.spaces.find(item => item.id === care.spaceId);
+  const path = new Set<string>();
+  let id = care.spaceId ?? asset?.spaceId;
+  while (id && !path.has(id)) {
+    path.add(id);
+    id = inventory.spaces.find(space => space.id === id)?.parentSpaceId;
+  }
+  return { category: care.category, spaceIds: [...path], assetId: asset?.id, label: owner?.name ?? care.category };
 }
 
 export function orderCares(cares: CareItem[], history: HistoryRecord[], now: number) {
